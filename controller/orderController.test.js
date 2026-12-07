@@ -61,3 +61,28 @@ test('buildGuestLookupWhere: no orderNumber means no second condition at all - n
   const where = buildGuestLookupWhere({ email: 'jane@example.com', orderNumber: '' })
   assert.equal(where[Op.and].length, 1)
 })
+
+// Regression: the Invoice -> InvoiceLineItems include used an alias the
+// association never defined, so every admin order detail request threw
+// SequelizeEagerLoadingError (500) before reaching the database.
+test('getSingleOrder builds a valid query (no eager-loading alias error)', async () => {
+  const { getSingleOrder } = require('./orderController')
+  const db = require('../db')
+  await db.didSync
+  await assert.doesNotReject(
+    () => getSingleOrder(-1).catch((err) => {
+      // attachRefundTotals(null) may fail for a missing order - only the
+      // eager-loading error is what this test guards against.
+      if (err.name === 'SequelizeEagerLoadingError') throw err
+    })
+  )
+})
+
+// Regression: line items were created with `invoice_id`, which is the column
+// name, not the model attribute (`invoiceId`) - Sequelize dropped it and the
+// insert failed the NOT NULL constraint, so no invoice ever had line items.
+test('InvoiceLineItems exposes the invoiceId attribute used by confirmOrderPayment', () => {
+  const { InvoiceLineItems } = require('../db/models')
+  assert.ok(InvoiceLineItems.rawAttributes.invoiceId)
+  assert.equal(InvoiceLineItems.rawAttributes.invoice_id, undefined)
+})

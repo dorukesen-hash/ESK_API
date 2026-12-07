@@ -322,7 +322,6 @@ const getSingleOrder = async (id) => {
         model: Invoice,
         include: [{
           model: InvoiceLineItems,
-          as: 'lineItems',
         }],
       }
     ]
@@ -1245,7 +1244,7 @@ const createManualOrder = async (data, actorUserId) => {
 
     for (const item of orderItems) {
       await InvoiceLineItems.create({
-        invoice_id: invoice.id,
+        invoiceId: invoice.id,
         product_name: item.title,
         quantity: item.quantity,
         unit_price: item.quantity > 0 ? Number(item.price) / item.quantity : 0,
@@ -1256,7 +1255,7 @@ const createManualOrder = async (data, actorUserId) => {
 
     // Add freight/shipping as a separate invoice line item
     await InvoiceLineItems.create({
-      invoice_id: invoice.id,
+      invoiceId: invoice.id,
       product_name: 'Freight',
       quantity: 1,
       unit_price: freightAmount,
@@ -1344,7 +1343,7 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
 
   for (const item of orderItems) {
     await InvoiceLineItems.create({
-      invoice_id: invoice.id,
+      invoiceId: invoice.id,
       product_name: item.title,
       quantity: item.quantity,
       unit_price: item.quantity > 0 ? Number(item.price) / item.quantity : 0,
@@ -1355,7 +1354,7 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
 
   // Add freight/shipping as a separate invoice line item
   await InvoiceLineItems.create({
-    invoice_id: invoice.id,
+    invoiceId: invoice.id,
     product_name: 'Freight',
     quantity: 1,
     unit_price: freightAmount,
