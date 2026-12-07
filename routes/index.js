@@ -1,6 +1,9 @@
 const api = (module.exports = require('express').Router())
 
 const checklogin = require('../middleware/checkLogin')
+const requireAuth = require('../middleware/requireAuth')
+const requireAdmin = require('../middleware/requireAdmin')
+const requireAdminForWrites = require('../middleware/requireAdminForWrites')
 
 // router files
 const accountRouter = require('./accountRouter');
@@ -46,44 +49,44 @@ api.use('/auth', authRouter)
 api.use('/admin', adminRouter)
 // B
 // C
-api.use('/carriers',  carrierRouter)
+api.use('/carriers', requireAdminForWrites, carrierRouter)
 api.use('/cart', cartRouter)
-api.use('/carrierprice',  carrierPriceRouter)
-api.use('/category',  categoryRouter)
+api.use('/carrierprice', requireAdminForWrites, carrierPriceRouter)
+api.use('/category', requireAdminForWrites, categoryRouter)
 api.use('/catalog-node', catalogNodeRouter)
-api.use('/customer',  customerRouter)
+api.use('/customer', requireAuth, requireAdmin, customerRouter)
 api.use('/cookie', cookieRouter)
 // D
-api.use('/deci', deciRouter)
+api.use('/deci', requireAdminForWrites, deciRouter)
 api.use('/discount-codes', discountCodeRouter)
-api.use('/description', descriptionRouter)
-api.use('/dimension', dimensionRouter)
+api.use('/description', requireAdminForWrites, descriptionRouter)
+api.use('/dimension', requireAdminForWrites, dimensionRouter)
 // F
-api.use('/featured',featuredRouter )
+api.use('/featured', requireAdminForWrites, featuredRouter )
 // G
 // I
 api.use('/invoices',invoiceRouter)
-api.use('/images', imageRouter)
+api.use('/images', requireAuth, requireAdmin, imageRouter)
 api.use('/claims', claimRouter)
 // M
 // O
 api.use('/orders', orderRouter)
-api.use('/orderitem', orderItemRouter)
-api.use('/orderstatuses', orderStatusRouter)
-api.use('/orderitemstatuses', orderItemStatusRouter)
+api.use('/orderitem', requireAuth, requireAdmin, orderItemRouter)
+api.use('/orderstatuses', requireAdminForWrites, orderStatusRouter)
+api.use('/orderitemstatuses', requireAdminForWrites, orderItemStatusRouter)
 // P
-api.use('/package', packageInfoRouter)
-api.use('/pallet', palletInfoRouter)
-api.use('/price', priceRouter)
-api.use('/product', productRouter)
+api.use('/package', requireAdminForWrites, packageInfoRouter)
+api.use('/pallet', requireAdminForWrites, palletInfoRouter)
+api.use('/price', requireAdminForWrites, priceRouter)
+api.use('/product', requireAdminForWrites, productRouter)
 // Q
 // R
-api.use('/r2', r2Router)
+api.use('/r2', requireAuth, requireAdmin, r2Router)
 // S
 api.use('/search', searchRouter)
 api.use('/shippingprofiles',shippingProfile)
-api.use('/specification', specificationRouter)
-api.use('/subcategory',subCategoryController)
+api.use('/specification', requireAdminForWrites, specificationRouter)
+api.use('/subcategory', requireAdminForWrites, subCategoryController)
 api.use('/stripe',stripeRouter)
 
 api.use('/services', servicesRouter)

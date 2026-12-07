@@ -62,7 +62,7 @@ router.get('/productId/:id', async (req, res, next) => {
 
 // Save variant
 // POST /api/variant/
-router.post('/', async (req, res, next) => {
+router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
 	try {
 		const data = await saveVariant(req.body)
 		res.status(200).send(data)
@@ -73,7 +73,7 @@ router.post('/', async (req, res, next) => {
 
 // Save variant
 // PUT /api/variant/
-router.put('/', async (req, res, next) => {
+router.put('/', requireAuth, requireAdmin, async (req, res, next) => {
     try {
         const data = await updateVariant(req.body)
         res.status(200).send({message: "Variant updated!"})
@@ -102,7 +102,7 @@ router.post('/:id/images/reorder', requireAuth, requireAdmin, async (req, res, n
 
 // Delete variant
 // DELETE /api/variant/:id
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
 	try {
 		const { id } = req.params
 		await deleteVariant(id)

@@ -2,6 +2,8 @@ const router = (module.exports = require('express').Router())
 const rateLimit = require('express-rate-limit')
 const { getOrders, createOrder, lookupGuestOrders } = require('../controller/orderController')
 const AppError = require('../utils/appError')
+const requireAuth = require('../middleware/requireAuth')
+const requireAdmin = require('../middleware/requireAdmin')
 
 const guestLookupLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -28,7 +30,7 @@ router.get('/lookup', guestLookupLimiter, async (req, res, next) => {
 
 // Description
 // GET /api/orders/orders/
-router.get('/orders/', async (req, res, next) => {
+router.get('/orders/', requireAuth, requireAdmin, async (req, res, next) => {
     try {
         const { query } = req.headers
         if (!query) throw new AppError('Parametre Bulunamadi', 500)
