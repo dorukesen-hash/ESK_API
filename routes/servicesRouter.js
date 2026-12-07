@@ -5,8 +5,24 @@ const findState = require("../utils/findState");
 const { getUpsBaseUrl } = require("../utils/upsBaseUrl");
 const { calculatePalletPacking } = require("../utils/palletPacking");
 const { Variant } = require("../db/models");
+const { recordQuotes } = require("../utils/shippingQuotes");
 
 const router = express.Router();
+
+// AppError carries the HTTP code in statusCode and the string "fail"/"error"
+// in status; passing that string to res.status() throws inside the handler
+// and takes the whole process down. Always resolve to a real status code.
+// UPS returns amounts as strings ("653.28") while Taibeta returns numbers;
+// the storefront does arithmetic on priceTotal, so always hand it a number.
+const toPrice = (value) => {
+  const price = Number(value);
+  return value != null && value !== "" && Number.isFinite(price) ? price : null;
+};
+
+const httpStatusOf = (err) => {
+  const code = Number.isInteger(err.statusCode) ? err.statusCode : err.status;
+  return Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
+};
 
 const serviceCodes = {
   "03": "UPS Ground",
@@ -125,7 +141,7 @@ router.post("/shipping-options", async (req, res) => {
   try {
     ({ pallets } = await resolvePalletsFromItems(items));
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message });
+    return res.status(httpStatusOf(err)).json({ error: err.message });
   }
   const upsPackages = palletsToUpsPackages(pallets);
 
@@ -184,6 +200,8 @@ router.post("/shipping-options", async (req, res) => {
       .filter((r) => r.status === "fulfilled")
       .map((r) => r.value);
 
+    await recordQuotes(items, filtered);
+
     res.json(filtered);
   } catch (error) {
     console.error("UPS shipping error:", error.response?.data || error.message);
@@ -200,7 +218,7 @@ router.post("/sending-options", async (req, res) => {
   try {
     ({ pallets } = await resolvePalletsFromItems(items));
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message });
+    return res.status(httpStatusOf(err)).json({ error: err.message });
   }
 
   // The caller (CalculateShippingModal.js) only collects a zip code, no
@@ -237,7 +255,9 @@ router.post("/sending-options", async (req, res) => {
       return res.status(500).json({ error: response.data });
     }
     const sortedResponse = response.data.sort((a, b) => a.priceTotal - b.priceTotal);
-    res.json(sortedResponse.slice(0, 10));
+    const quoted = sortedResponse.slice(0, 10);
+    await recordQuotes(items, quoted);
+    res.json(quoted);
   } catch (error) {
     res.status(500).json({ error: error?.response?.data || error.message });
   }
@@ -252,7 +272,7 @@ router.post("/combined-shipping-options", async (req, res) => {
   try {
     ({ pallets, totalWeight, totalDeci } = await resolvePalletsFromItems(items));
   } catch (err) {
-    return res.status(err.status || 500).json({ error: err.message });
+    return res.status(httpStatusOf(err)).json({ error: err.message });
   }
   const upsPackages = palletsToUpsPackages(pallets);
   const taibetaCommodities = palletsToTaibetaCommodities(pallets);
@@ -300,7 +320,7 @@ router.post("/combined-shipping-options", async (req, res) => {
               return {
                 shippingOption: "UPS",
                 carrierName: name,
-                priceTotal: data?.TotalCharges?.MonetaryValue || null,
+                priceTotal: toPrice(data?.TotalCharges?.MonetaryValue),
                 apiQuoteNumber: null,
                 carrierSCAC: null,
               };
@@ -364,6 +384,8 @@ router.post("/combined-shipping-options", async (req, res) => {
       .filter(item => item.priceTotal !== null && item.priceTotal !== undefined)
       .sort((a, b) => parseFloat(a.priceTotal) - parseFloat(b.priceTotal))
       .slice(0, 6); // İlk 6 tane
+
+    await recordQuotes(items, sortedResults);
 
     res.json({ options: sortedResults, packing: { pallets, totalWeight, totalDeci } });
   } catch (error) {
