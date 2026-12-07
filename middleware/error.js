@@ -17,33 +17,15 @@ const sendErrorDevelopment = (error, res) => {
     })
 }
 
-// Sending errors in production mode
+// Sending errors in production mode - never the stack or the raw error
+// object: those expose file paths, SQL and library internals to any caller.
 const sendErrorProduction = (error, res) => {
-    // Operational errors that we can detect
+    // Operational errors (AppError) carry a message written for the client
     if (error.isOperational) {
-        res.status(error.statusCode).json({
-            success: false,
-            message: error.message,
-            data: null,
-            dev: {
-                status: error.status,
-                error: error,
-                stack: error.stack,
-            },
-        })
-    } else {
-        // Errors we cannot detect
-        res.status(500).json({
-            success: false,
-            message: error.message,
-            data: null,
-            dev: {
-                status: error.status,
-                error: error,
-                stack: error.stack,
-            },
-        })
+        return res.status(error.statusCode).json({ success: false, message: error.message, data: null })
     }
+    // Anything else is a bug or an infrastructure failure - keep it generic
+    return res.status(500).json({ success: false, message: 'Something went wrong.', data: null })
 }
 
 const globalErrorHandler = (error, req, res, next) => {
@@ -67,7 +49,7 @@ const globalErrorHandler = (error, req, res, next) => {
 
     if (NODE_ENV == 'development') {
         sendErrorDevelopment(error, res)
-    } else if (NODE_ENV == 'production') {
+    } else {
         sendErrorProduction(error, res)
     }
 }

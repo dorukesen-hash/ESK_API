@@ -29,7 +29,6 @@ const db = (module.exports = new sequelize(url, {
 require('./models')
 //connection open
 function sync(force = false) {
-    console.log('DB Host:', url)
     console.log('db sync param:force ', force)
     // console.log('db password ', config.password);
     // console.log('db process.env.DATAAPI_DB_PASS ', process.env.DATAAPI_DB_PASS);

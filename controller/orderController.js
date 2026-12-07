@@ -833,7 +833,6 @@ const createOrder = async (data) => {
   if (userInfo) {
     // Find existing user (Login)
     foundUser = await User.findOne({ where: { id: userInfo.id } });
-    console.log("logged in user:", foundUser);
   } else {
     // Find existing user (Guest)
     let checkUser = await User.findOne({ where: { email: billing.email } });
@@ -847,7 +846,6 @@ const createOrder = async (data) => {
         email: billing.email,
         isActive: true,
       });
-      console.log("created user:", foundUser);
     } else {
         foundUser = await User.findOne({ where: { email: billing.email } });
     }
