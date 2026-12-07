@@ -1,5 +1,6 @@
 const { SpecialPrices } = require('../db/models');
 const AppError = require('./appError');
+const { assertValidItems } = require('./paymentVerification');
 
 // Mirrors ESK_FE's hooks/service.js calculatePrice() tier selection, but
 // checked high-to-low - the FE version's `quantity > 4` branch runs before
@@ -126,6 +127,7 @@ const computeDiscountAmount = (discountCodeRow, subtotal) => {
 // but silently skipped if the customer doesn't actually qualify - only an
 // explicitly-typed code's validation failure is surfaced as an error.
 const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
+    assertValidItems(items);
     const { Variant } = models;
 
     let subtotalWithUserPct = 0;

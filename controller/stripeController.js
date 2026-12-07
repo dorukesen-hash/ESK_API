@@ -3,6 +3,7 @@ const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 const models = require("../db/models");
 const { resolveOrderPricing } = require("../utils/pricing");
 const AppError = require("../utils/appError");
+const { hashItems, toCents, validPriceCents, isQuotedPrice } = require("../utils/shippingQuotes");
 
 // The charge amount is computed here, server-side, from real catalog prices -
 // never trust a raw dollar amount from the client (that was the previous
@@ -26,10 +27,28 @@ exports.createPaymentIntent = async (data, reqUser) => {
 
     const { subtotal } = await resolveOrderPricing({ items, user, discountCode, models });
 
-    const shippingPrice = Number(shipping?.price) || 0;
-    const amount = Math.round((subtotal + shippingPrice) * 100); // cents
+    // The shipping charge used to be whatever number the browser sent (0, or
+    // a negative value that discounted the items). It now has to be a price
+    // one of the shipping-rate endpoints quoted for exactly this cart.
+    const shippingCents = validPriceCents(shipping?.price);
+    if (shippingCents === null || !(await isQuotedPrice(items, shipping.price))) {
+        throw new AppError("Shipping quote expired or invalid. Please select a shipping option again.", 400);
+    }
 
-    const paymentIntent = await stripe.paymentIntents.create({ amount, currency });
+    const amount = toCents(subtotal) + shippingCents; // cents
+
+    // metadata ties the intent to the cart it was priced for - createOrder
+    // refuses to attach it to an order for any other set of items.
+    const paymentIntent = await stripe.paymentIntents.create({
+        amount,
+        currency,
+        metadata: {
+            itemsHash: hashItems(items),
+            shippingPrice: (shippingCents / 100).toFixed(2),
+            subtotal: subtotal.toFixed(2),
+            userId: user ? String(user.id) : "",
+        },
+    });
     return { clientSecret: paymentIntent.client_secret };
 };
 
