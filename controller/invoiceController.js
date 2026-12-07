@@ -1,5 +1,6 @@
 const { Invoice, Shipment, User, Order } = require('../db/models');
 const { default: puppeteer } = require('puppeteer');
+const escapeHtml = require('../utils/escapeHtml');
 const fs = require('fs');
 const path = require('path');
 
@@ -40,7 +41,7 @@ function renderInvoiceHTML(invoice) {
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <title>Invoice ${invoice.invoice_no}</title>
+    <title>Invoice ${escapeHtml(invoice.invoice_no)}</title>
     <style>
         body { font-family: Arial, sans-serif; color: #333; margin: 40px; }
         h1 { text-align: center; margin-bottom: 20px; }
@@ -78,25 +79,25 @@ function renderInvoiceHTML(invoice) {
 
     <div class="section">
         <h3>Invoice Details</h3>
-       <p><strong>Invoice No:</strong> ${invoice.invoice_no}<br>
+       <p><strong>Invoice No:</strong> ${escapeHtml(invoice.invoice_no)}<br>
            <strong>Invoice Date:</strong> ${formatDateUS(invoice.invoice_date)}</p>
     </div>
 
     <div class="address-row">
         <div class="address-col">
             <h3>Bill To</h3>
-            <p>${invoice.bill_to.name}<br>
-                ${invoice.bill_to.address}<br>
-                ${invoice.bill_to.city}, ${invoice.bill_to.state} ${invoice.bill_to.zip}<br>
-                ${invoice.bill_to.country}</p>
+            <p>${escapeHtml(invoice.bill_to.name)}<br>
+                ${escapeHtml(invoice.bill_to.address)}<br>
+                ${escapeHtml(invoice.bill_to.city)}, ${escapeHtml(invoice.bill_to.state)} ${escapeHtml(invoice.bill_to.zip)}<br>
+                ${escapeHtml(invoice.bill_to.country)}</p>
         </div>
         <div class="address-col">
             <h3>Ship To</h3>
-            <p>${invoice.ship_to.name}<br>
-                ${invoice.ship_to.address}<br>
-                ${invoice.ship_to.city}, ${invoice.ship_to.state} ${invoice.ship_to.zip}<br>
-                ${invoice.ship_to.country}<br>
-                ${invoice.ship_to.notes}</p>
+            <p>${escapeHtml(invoice.ship_to.name)}<br>
+                ${escapeHtml(invoice.ship_to.address)}<br>
+                ${escapeHtml(invoice.ship_to.city)}, ${escapeHtml(invoice.ship_to.state)} ${escapeHtml(invoice.ship_to.zip)}<br>
+                ${escapeHtml(invoice.ship_to.country)}<br>
+                ${escapeHtml(invoice.ship_to.notes)}</p>
         </div>
     </div>
 
@@ -113,11 +114,11 @@ function renderInvoiceHTML(invoice) {
         <tbody>
             ${(invoice.items || []).map(item => `
             <tr>
-                <td>${item.stock || ''}</td>
-                <td>${item.title || ''}</td>
-                <td>${item.quantity || ''}</td>
-                <td>${item.price || ''}</td>
-                <td>${(item.quantity && item.price) ? (item.quantity * item.price).toFixed(2) : item.amount || ''}</td>
+                <td>${escapeHtml(item.stock || '')}</td>
+                <td>${escapeHtml(item.title || '')}</td>
+                <td>${escapeHtml(item.quantity || '')}</td>
+                <td>${escapeHtml(item.price || '')}</td>
+                <td>${escapeHtml((item.quantity && item.price) ? (item.quantity * item.price).toFixed(2) : item.amount || '')}</td>
             </tr>
             `).join('')}
         </tbody>
@@ -126,7 +127,7 @@ function renderInvoiceHTML(invoice) {
     <table class="summary-table">
         <tr>
             <td>Subtotal:</td>
-            <td>$${invoice.subtotal || invoice.total || '0.00'}</td>
+            <td>$${escapeHtml(invoice.subtotal || invoice.total || '0.00')}</td>
         </tr>
         <tr>
             <td>TAX:</td>
@@ -134,7 +135,7 @@ function renderInvoiceHTML(invoice) {
         </tr>
         <tr>
             <td>BALANCE DUE:</td>
-            <td>$${invoice.subtotal || invoice.total || '0.00'}</td>
+            <td>$${escapeHtml(invoice.subtotal || invoice.total || '0.00')}</td>
         </tr>
     </table>
 
@@ -266,7 +267,7 @@ function renderPackingSlipHTML(slip) {
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <title>Packing Slip ${slip.order_no}</title>
+    <title>Packing Slip ${escapeHtml(slip.order_no)}</title>
     <style>
         body { font-family: Arial, sans-serif; color: #333; margin: 40px; }
         h1 { text-align: center; margin-bottom: 20px; }
@@ -288,14 +289,14 @@ function renderPackingSlipHTML(slip) {
     <h1>PACKING SLIP</h1>
 
     <div class="section">
-        <p><strong>Order #:</strong> ${slip.order_no}</p>
+        <p><strong>Order #:</strong> ${escapeHtml(slip.order_no)}</p>
     </div>
 
     <div class="address-col">
         <h3>Ship To</h3>
-        <p>${slip.ship_to.name}<br>
-            ${slip.ship_to.address}<br>
-            ${slip.ship_to.city}, ${slip.ship_to.state} ${slip.ship_to.zip}</p>
+        <p>${escapeHtml(slip.ship_to.name)}<br>
+            ${escapeHtml(slip.ship_to.address)}<br>
+            ${escapeHtml(slip.ship_to.city)}, ${escapeHtml(slip.ship_to.state)} ${escapeHtml(slip.ship_to.zip)}</p>
     </div>
 
     <table>
@@ -309,9 +310,9 @@ function renderPackingSlipHTML(slip) {
         <tbody>
             ${(slip.items || []).map(item => `
             <tr>
-                <td>${item.stock || ''}</td>
-                <td>${item.title || ''}</td>
-                <td>${item.quantity || ''}</td>
+                <td>${escapeHtml(item.stock || '')}</td>
+                <td>${escapeHtml(item.title || '')}</td>
+                <td>${escapeHtml(item.quantity || '')}</td>
             </tr>
             `).join('')}
         </tbody>
