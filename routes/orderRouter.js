@@ -2,6 +2,7 @@ const router = (module.exports = require('express').Router())
 const rateLimit = require('express-rate-limit')
 const { getOrders, createOrder, lookupGuestOrders } = require('../controller/orderController')
 const AppError = require('../utils/appError')
+const { quoteCart } = require('../controller/quoteController')
 const requireAuth = require('../middleware/requireAuth')
 const requireAdmin = require('../middleware/requireAdmin')
 
@@ -11,6 +12,18 @@ const guestLookupLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: 'Too many lookup attempts. Please try again later.' },
+})
+
+// Cart price quote - public (req.user is set when logged in, so the shopper
+// sees their own prices). Body: { items: [{ variantId, quantity }], discountCode? }
+// POST /api/orders/quote
+router.post('/quote', async (req, res, next) => {
+    try {
+        const data = await quoteCart(req.body, req.user)
+        res.status(200).send(data)
+    } catch (error) {
+        next(error)
+    }
 })
 
 // Guest order lookup - no auth. Registered before the /orders/ admin route

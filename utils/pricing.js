@@ -132,6 +132,7 @@ const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
 
     let subtotalWithUserPct = 0;
     let subtotalNoPct = 0;
+    const lines = [];
     for (const item of items) {
         const variant = await Variant.findByPk(item.variantId ?? item.id);
         if (!variant) {
@@ -141,6 +142,7 @@ const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
         const noPct = await resolveVariantPrice(variant, item.quantity, user, { skipUserDiscount: true });
         subtotalWithUserPct += (withPct || 0) * item.quantity;
         subtotalNoPct += (noPct || 0) * item.quantity;
+        lines.push({ variantId: variant.id, quantity: Number(item.quantity), unitPrice: withPct || 0, lineTotal: (withPct || 0) * item.quantity });
     }
 
     const explicitCode = Boolean(discountCode);
@@ -171,6 +173,10 @@ const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
     }
 
     return {
+        // Per-line prices before any discount code (what OrderItem rows store)
+        // and their sum - the figure the free-shipping threshold is checked against.
+        lines,
+        itemsSubtotal: subtotalWithUserPct,
         subtotal,
         // The code actually reflected in `subtotal` (null if the blanket
         // discountPercent won instead, or no code applied at all).

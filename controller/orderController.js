@@ -1,5 +1,5 @@
 const models = require('../db/models')
-const { Order, OrderItem, Customer, Shipment, ShipmentStatus, OrderStatus, User, Cart, Invoice, Transaction, Variant, VariantImages, Image, Carrier, DiscountCode, DiscountCodeRedemption, OrderItemRefund, InvoiceLineItems } = models
+const { CheckoutDraft, Order, OrderItem, Customer, Shipment, ShipmentStatus, OrderStatus, User, Cart, Invoice, Transaction, Variant, VariantImages, Image, Carrier, DiscountCode, DiscountCodeRedemption, OrderItemRefund, InvoiceLineItems } = models
 const { Op, fn, col, where: whereFn } = require('sequelize')
 const { createAndWhere } = require('./scopes');
 const Billing = require('../db/models/billing');
@@ -10,6 +10,7 @@ const { logOrderChange } = require('./orderAuditController');
 const { ensureCustomerForUser } = require('./customerController');
 const { calculatePalletPacking } = require('../utils/palletPacking');
 const { assertValidItems, verifyPaymentForOrder } = require('../utils/paymentVerification');
+const { qualifiesForFreeShipping } = require('../utils/shippingRules');
 const Stripe = require('stripe');
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 const XLSX = require('xlsx');
@@ -857,13 +858,19 @@ const createOrder = async (data) => {
   if (!foundUser) {
     foundUser = await User.findOne({ where: { email: billing.email } });
     if (!foundUser) {
-      foundUser = await User.create({
-        name: billing.firstname,
-        surname: billing.lastname,
-        password: "",
-        email: billing.email,
-        isActive: true,
-      });
+      try {
+        foundUser = await User.create({
+          name: billing.firstname,
+          surname: billing.lastname,
+          password: "",
+          email: billing.email,
+          isActive: true,
+        });
+      } catch (err) {
+        // The webhook fallback and the browser can create the same guest at once.
+        if (err.name !== 'SequelizeUniqueConstraintError') throw err;
+        foundUser = await User.findOne({ where: { email: billing.email } });
+      }
     }
   }
 
@@ -1070,7 +1077,29 @@ const createOrder = async (data) => {
     console.error('Failed to clear cart for user', foundUser && foundUser.id, err);
   }
 
+  await CheckoutDraft.destroy({ where: { paymentIntentId: stripeIntent.id } }).catch(() => {});
+
   return orderResponse(newOrder);
+};
+
+// Webhook fallback: the payment succeeded but no order was ever posted for
+// it. Builds the order from what the shopper had entered at checkout.
+const createOrderFromDraft = async (paymentIntentId) => {
+  const existing = await Order.findOne({ where: { stripePaymentIntentId: paymentIntentId } });
+  if (existing) return existing;
+
+  const draft = await CheckoutDraft.findOne({ where: { paymentIntentId } });
+  if (!draft) return null;
+
+  const created = await createOrder({
+    userInfo: draft.userId ? { id: draft.userId } : null,
+    order: { ...draft.payload, paymentIntent: { id: paymentIntentId } },
+  });
+  console.warn(`Order ${created.orderNumber} created from checkout draft for PaymentIntent ${paymentIntentId}`);
+  await logOrderChange({
+    orderId: created.id, actorUserId: null, action: 'created_from_draft', field: 'payment_intent', oldValue: null, newValue: paymentIntentId,
+  }).catch(() => {});
+  return created;
 };
 
 const createManualOrder = async (data, actorUserId) => {
@@ -1245,7 +1274,7 @@ const createManualOrder = async (data, actorUserId) => {
     const itemsSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price), 0);
 
     // Determine freight: free shipping over $1000 subtotal, otherwise use order's shippingCharges
-    const freightAmount = itemsSubtotal >= 1000 ? 0 : Number(newOrder.shippingCharges) || 0;
+    const freightAmount = qualifiesForFreeShipping(itemsSubtotal) ? 0 : Number(newOrder.shippingCharges) || 0;
 
     for (const item of orderItems) {
       await InvoiceLineItems.create({
@@ -1355,7 +1384,7 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
     const itemsSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price), 0);
 
     // Determine freight: free shipping over $1000 subtotal, otherwise use order's shippingCharges
-    const freightAmount = itemsSubtotal >= 1000 ? 0 : Number(order.shippingCharges) || 0;
+    const freightAmount = qualifiesForFreeShipping(itemsSubtotal) ? 0 : Number(order.shippingCharges) || 0;
 
     await InvoiceLineItems.bulkCreate([
       ...orderItems.map((item) => ({
@@ -1416,6 +1445,7 @@ module.exports = {
     createOrder,
     createManualOrder,
     confirmOrderPayment,
+    createOrderFromDraft,
     getSingleOrder,
     updateOrder,
     updateOrderItems,
