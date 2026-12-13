@@ -3,6 +3,9 @@ const bcrypt = require("bcryptjs");
 const passport = require("passport");
 const crypto = require("crypto");
 const isProduction = process.env.NODE_ENV === 'production';
+const { authLimiter } = require("../middleware/rateLimiters");
+const MIN_PASSWORD_LENGTH = 8;
+const { readVerificationToken, sendVerificationEmail } = require("../utils/emailVerification");
 
 const {
   saveUser,
@@ -21,9 +24,12 @@ const {
 
 //Register
 //POST /api/auth/register
-router.post("/register", async (req, res) => {
+router.post("/register", authLimiter, async (req, res) => {
   try {
     const { email, password, name, surname } = req.body;
+    if (!email || typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ message: `Email and a password of at least ${MIN_PASSWORD_LENGTH} characters are required.` });
+    }
     //check if email exists
     const existingUser = await getUserByEmail(email);
     console.log("workflow here");
@@ -51,12 +57,18 @@ router.post("/register", async (req, res) => {
     });
     await ensureCustomerForUser(newUser);
 
-    //generate tokens for new user and save them to DB
-    const { accessToken: token, refreshToken: reftoken } =
-      generateTokens(newUser);
-    const updatedUser = await updateUser(newUser.id, { token, reftoken });
+    // No session yet: the account works once the emailed link is opened.
+    try {
+      await sendVerificationEmail(newUser);
+    } catch (err) {
+      // The account exists; the login page offers "resend".
+      console.error("Failed to send verification email:", err.message);
+    }
 
-    res.status(201).json({ message: "User created successfully." });
+    res.status(201).json({
+      message: "Account created. Check your email to confirm your address.",
+      verificationRequired: true,
+    });
   } catch (error) {
     res.status(500).json({ message: "Error registering user" });
   }
@@ -101,13 +113,25 @@ router.get(
 
 // Login
 // POST /api/auth/login
-router.post("/login", async (req, res) => {
+router.post("/login", authLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
+    // One message for every failure, so the response never says whether an
+    // email is registered. Accounts without a password (guest checkout,
+    // Google sign-up) and deactivated accounts cannot log in here.
+    const invalid = () => res.status(400).json({ message: "Invalid email or password" });
+    if (!email || typeof password !== "string") return invalid();
     const user = await getUserByEmail(email);
-    if (!user) return res.status(400).json({ message: "Invalid email" });
+    if (!user || !user.password || user.isActive === false) return invalid();
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(400).json({ message: "Invalid password" });
+    if (!isMatch) return invalid();
+    // Only after the password matched, so this never confirms an account to a stranger.
+    if (!user.emailVerifiedAt) {
+      return res.status(403).json({
+        code: "EMAIL_NOT_VERIFIED",
+        message: "Please confirm your email address first. Check your inbox for the link.",
+      });
+    }
 
     // Generate new access and refresh tokens and update user
     const { token, reftoken } = generateTokens(user);
@@ -161,22 +185,19 @@ router.post("/login", async (req, res) => {
 // Logout
 // POST /api/auth/logout
 router.post("/logout", async (req, res) => {
-  const user = req.user;
-  console.log("user:", user);
   try {
-    // find user in DB
-    const user = await getUserById(req.user.id);
-    if (!user) return res.status(404).json({ message: "User not found" });
+    // Revoke the stored tokens when we know who is logging out; the cookies
+    // are cleared either way, so an expired session can still log out.
+    if (req.user?.id) {
+      await updateUser(req.user.id, { token: null, reftoken: null });
+    }
 
-    // Clear tokens from DB
-    const updatedUser = await updateUser(
-      { token: null, reftoken: null },
-      { where: { id: user.id } }
-    );
-
-    // Clear tokens from cookies
-    res.clearCookie("accessToken");
-    res.clearCookie("refreshToken");
+    // Must repeat the attributes the cookies were set with, or the browser
+    // keeps them.
+    const cookieOptions = { httpOnly: true, secure: isProduction, sameSite: isProduction ? 'None' : 'Lax' };
+    res.clearCookie("accessToken", cookieOptions);
+    res.clearCookie("refreshToken", cookieOptions);
+    res.clearCookie("isAdmin", cookieOptions);
     res.clearCookie("userCart");
 
     res.json({ message: "Logout successful!" });
@@ -197,6 +218,8 @@ router.post("/refresh-token", async (req, res) => {
     const user = await getUserByReftoken(providedToken);
     if (!user)
       return res.status(403).json({ message: "No user with provided token" });
+    if (user.isActive === false)
+      return res.status(403).json({ message: "Account frozen, please contact support" });
 
     // Verify reftoken
     const verification = await verifyToken(providedToken);
@@ -231,9 +254,42 @@ router.post("/refresh-token", async (req, res) => {
 // Email verification
 // GET /api/auth/verification/:token
 
+// Confirm an email address from the emailed link
+// POST /api/auth/verify-email  { token }
+router.post("/verify-email", authLimiter, async (req, res) => {
+  try {
+    const claim = readVerificationToken(req.body?.token);
+    const user = claim ? await getUserById(claim.id) : null;
+    // The email check retires links sent before an address change.
+    if (!user || user.email !== claim.email) {
+      return res.status(400).json({ message: "This link is invalid or has expired." });
+    }
+    if (!user.emailVerifiedAt) {
+      await updateUser(user.id, { emailVerifiedAt: new Date(), isActive: true });
+    }
+    return res.status(200).json({ message: "Email confirmed. You can log in now." });
+  } catch (error) {
+    return res.status(500).json({ message: "Email confirmation failed" });
+  }
+});
+
+// Send the confirmation link again
+// POST /api/auth/resend-verification  { email }
+router.post("/resend-verification", authLimiter, async (req, res) => {
+  const genericMessage = "If that account still needs confirming, we have sent a new link.";
+  try {
+    const user = req.body?.email ? await getUserByEmail(req.body.email) : null;
+    // Only real password accounts: guest-checkout rows have no password to log in with.
+    if (user && user.password && !user.emailVerifiedAt) await sendVerificationEmail(user);
+  } catch (err) {
+    console.error("Failed to resend verification email:", err.message);
+  }
+  return res.status(200).json({ message: genericMessage });
+});
+
 // Forgot pasword
 // POST /api/auth/forgot-password
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", authLimiter, async (req, res) => {
   const genericMessage = "If that email address is in our system, we have sent a link to reset your password.";
   try {
     const { email } = req.body;
@@ -258,11 +314,13 @@ router.post("/forgot-password", async (req, res) => {
 
 // Reset password
 // POST /api/auth/reset-password/:token
-router.post("/reset-password/:token", async (req, res) => {
+router.post("/reset-password/:token", authLimiter, async (req, res) => {
   try {
     const { token } = req.params;
     const { password } = req.body;
-    if (!password) return res.status(400).json({ message: "Password required" });
+    if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
+    }
 
     const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
     const user = await getUserBy({ emailVerifyToken: hashedToken });
@@ -275,6 +333,13 @@ router.post("/reset-password/:token", async (req, res) => {
       password: hashedPassword,
       emailVerifyToken: null,
       emailVerifyTokenExpire: null,
+      // The reset link arrived at this address, which proves it.
+      emailVerifiedAt: user.emailVerifiedAt || new Date(),
+      // An unconfirmed sign-up is inactive until confirmed - this confirms it.
+      ...(user.emailVerifiedAt ? {} : { isActive: true }),
+      // Whoever had a session before the reset loses it.
+      token: null,
+      reftoken: null,
     });
 
     return res.status(200).json({ message: "Password updated successfully" });

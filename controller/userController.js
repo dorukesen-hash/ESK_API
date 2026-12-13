@@ -43,9 +43,19 @@ const updateUserAdmin = async (id, params, actingAdminId) => {
         // privileged elsewhere (requireAdmin, login), so a boolean from the
         // admin UI is normalized to that exact string or null.
         if (!params.isAdmin && String(id) === String(actingAdminId)) {
-            throw new AppError('Kendi yönetici yetkinizi kaldıramazsınız.', 400);
+            throw new AppError('You cannot remove your own admin access.', 400);
         }
         fields.isAdmin = params.isAdmin ? 'admin' : null;
+    }
+
+    if (fields.discountPercent != null) {
+        const pct = parseFloat(fields.discountPercent);
+        if (!(pct >= 0 && pct <= 100)) throw new AppError('Discount percent must be between 0 and 100.', 400);
+    }
+    // A deactivated account must lose the sessions it already has.
+    if (fields.isActive === false) {
+        fields.token = null;
+        fields.reftoken = null;
     }
 
     if (fields.discountPercent !== undefined) {
@@ -166,15 +176,15 @@ const getUserForRefToken = async (reftoken) => {
     const user = await User.findOne({ where: { reftoken } })
     // const organizasyon = await Organization.findByPk(user.organizationId)
 
-    if (!user) throw new AppError(`Email veya Şifreyi Hatalı Girdiniz`, 401)
+    if (!user) throw new AppError(`Incorrect email or password.`, 401)
     if (!user.isAuthenticated)
         throw new AppError(
-            `Lütfen hesabınızı doğrulayınız. Doğrulama maili gelmediyse tekrar isteyebilirsiniz.`,
+            `Please verify your account. If you did not receive the verification email, you can request a new one.`,
             500
         )
 
     if (!user.isActive) {
-        throw new AppError('Hesabiniz askiya askiya alinmistir.', 500)
+        throw new AppError('Your account has been suspended.', 500)
     }
 
     return user
@@ -184,27 +194,6 @@ const getUserBy = async (param) => {
     return await User.findOne({
         where: { ...param },
     })
-}
-
-const passChange = async (data /*userData*/) => {
-    const { id, password, newPassword, newPassword2 } = data
-
-    const user = await User.findByPk(id)
-
-    if (!password || !newPassword || !newPassword2) {
-        throw new AppError('Gerekli bilgiler eksik.', 500)
-    }
-    if (newPassword !== newPassword2) {
-        throw new AppError('Parolalar aynı olmalı.', 500)
-    }
-    const match = await bcrypt.compare(password, user.password)
-    if (!match) {
-        throw new AppError('Geçersiz parola', 500)
-    }
-
-    user.password = await bcrypt.hash(newPassword.trim(), 10)
-    await user.save()
-    return 'Başarıyla güncellendi'
 }
 
 const deleteUser = async (id) => {
@@ -229,7 +218,6 @@ module.exports = {
     getUsers,
     deleteUser,
     getUserBy,
-    passChange,
     getUserForRefToken,
     sendPasswordResetEmail
 }

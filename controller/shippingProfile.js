@@ -5,35 +5,40 @@ const getShippingprofiles = async (userId) => {
   return await ShippingProfiles.findAll({ where: { userId }, order: [['id', 'DESC']] });
 };
 
-const saveShippingprofiles = async (param) => {
-  const {user, body} = param
-    if (!user || !user.id) throw new AppError("User not found!", 500);
-    const newProfile = {
-        ...body,
-        userId: user.id
-    }
-    return ShippingProfiles.create(newProfile);
+// Keeps a request body from overwriting id/userId (or anything that isn't a
+// real column) - the body used to be spread straight into the model.
+const PROTECTED_FIELDS = new Set(['id', 'userId', 'createdAt', 'updatedAt']);
+const pickEditableFields = (body = {}) => {
+  const fields = {};
+  for (const key of Object.keys(ShippingProfiles.rawAttributes)) {
+    if (!PROTECTED_FIELDS.has(key) && body[key] !== undefined) fields[key] = body[key];
+  }
+  return fields;
 };
 
-const editShippingprofiles = async (param) => {
-  if (!param.id) throw new AppError("Id not found!", 500);
+// Owners may only touch their own rows; admins (ESK_ADMIN's customer screen
+// edits/deletes addresses through these same endpoints) may touch any.
+const ownershipWhere = (id, userId, isAdmin) => (isAdmin ? { id } : { id, userId });
+
+const saveShippingprofiles = async ({ user, body }) => {
+  if (!user || !user.id) throw new AppError("User not found!", 401);
+  return ShippingProfiles.create({ ...pickEditableFields(body), userId: user.id });
+};
+
+const editShippingprofiles = async ({ id, userId, isAdmin, addressInfo }) => {
+  if (!id) throw new AppError("Id not found!", 400);
   return await ShippingProfiles.update(
-    { ...param.addressInfo },
-    { where: { id: param.id } }
+    pickEditableFields(addressInfo),
+    { where: ownershipWhere(id, userId, isAdmin) }
   );
 };
 
-const deleteShippingprofiles = async (id) => {
-    console.log("deleting address:", id);
-    try {
-        const deletedCount = await ShippingProfiles.destroy({ where: { id: id } });
-        if (deletedCount === 0) {
-            throw new AppError("Shipping profile not found or could not be deleted!", 404);
-        }
-        return 1;
-    } catch (error) {
-        throw new AppError(error.message || "Shipping profile could not be deleted!", 500);
-    }
+const deleteShippingprofiles = async ({ id, userId, isAdmin }) => {
+  const deletedCount = await ShippingProfiles.destroy({ where: ownershipWhere(id, userId, isAdmin) });
+  if (deletedCount === 0) {
+    throw new AppError("Shipping profile not found or could not be deleted!", 404);
+  }
+  return 1;
 };
 
 module.exports = {
@@ -41,4 +46,6 @@ module.exports = {
   saveShippingprofiles,
   editShippingprofiles,
   deleteShippingprofiles,
+  pickEditableFields,
+  ownershipWhere,
 };

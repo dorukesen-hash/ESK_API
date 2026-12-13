@@ -184,7 +184,7 @@ const uploadVariantExcel = async (hierarchyType, hierarchyId, fileBuffer, userId
   // Zorunlu alan kontrolü
   rowObject = rowObject.filter((row) => row["SKU"] && row["Title"]);
   if (rowObject.length === 0)
-    throw new AppError("Excel listesi boş veya geçersiz.", 400);
+    throw new AppError("The Excel sheet is empty or invalid.", 400);
 
   for (const line of rowObject) {
     try {
@@ -368,7 +368,7 @@ const uploadVariantExcel = async (hierarchyType, hierarchyId, fileBuffer, userId
       await logVariantCreate(created.id, userId, created);
     } catch (error) {
       console.error("Hata:", line["SKU"], error);
-      throw new AppError(`Variant oluşturulamadı: ${line["SKU"]}`, 500);
+      throw new AppError(`Could not create variant: ${line["SKU"]}`, 500);
     }
   }
 };

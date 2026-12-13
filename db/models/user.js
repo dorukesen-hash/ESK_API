@@ -40,6 +40,12 @@ const User = db.define(
             type: Sequelize.BOOLEAN,
             defaultValue: false,
         },
+        // Set once the address is proven: verification link, Google sign-in
+        // or a completed password reset. Password login requires it.
+        emailVerifiedAt: {
+            type: Sequelize.DATE,
+            allowNull: true,
+        },
         isAuthenticated: {
             type: Sequelize.BOOLEAN,
             defaultValue: false,

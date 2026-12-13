@@ -1,14 +1,6 @@
 const router = (module.exports = require('express').Router())
-const { getCategoriesforAdmin, getVariantsForAdmin, updateCategoryAdmin, addCategoryAdmin, deleteCategoryAdmin, getSubCategoriesforAdmin, addSubCategoryAdmin, updateSubCategoryAdmin, deleteSubCategoryAdmin, getProductsforAdmin, addProductAdmin, updateProductAdmin, deleteProductAdmin, updateVariantForAdmin, deleteVariantForAdmin, getFeaturedVariantsForAdmin } = require('../controller/adminController')
-const {
-	getFullTree: getCatalogNodeTree,
-	getNode: getCatalogNode,
-	createNode: createCatalogNode,
-	updateNode: updateCatalogNode,
-	deleteNode: deleteCatalogNode,
-	attachNodeImage,
-	reorderNodeImages,
-} = require('../controller/catalogNodeController')
+const { getVariantsForAdmin, updateVariantForAdmin, deleteVariantForAdmin, getFeaturedVariantsForAdmin } = require('../controller/adminController')
+const { getFullTree: getCatalogNodeTree, createNode: createCatalogNode, updateNode: updateCatalogNode, deleteNode: deleteCatalogNode, attachNodeImage, reorderNodeImages } = require('../controller/catalogNodeController')
 const { getCustomers, getCustomerDetailForAdmin } = require('../controller/customerController')
 const { updateUserAdmin, sendPasswordResetEmail, getUserById } = require('../controller/userController')
 const { saveShippingprofiles } = require('../controller/shippingProfile')
@@ -20,6 +12,7 @@ const { getOrderAuditLog } = require('../controller/orderAuditController')
 const { getInvoicesForAdmin } = require('../controller/invoiceController')
 const { getShipments, getSingleShipment, updateShipment } = require('../controller/shipmentController')
 const { getCarrierStats } = require('../controller/carrierController')
+const shipFrom = require('../controller/shipFromController')
 const { getShipmentStatus } = require('../controller/shipmentStatusController')
 const { uploadVariantExcel } = require('../controller/variantController')
 const { exportVariantsExcel, bulkImportVariantsExcel } = require('../controller/variantBulkController')
@@ -42,7 +35,7 @@ router.use(requireAdmin)
 // GET /api/admin/orders
 router.get('/orders/', async (req, res, next) => {
 	try {
-		if (!req.query) throw new AppError('Parametre Bulunamadi', 500)
+		if (!req.query) throw new AppError('Parameter not found', 500)
 		const data = await getOrders(req.query)
 		res.status(200).send(data)
 	} catch (error) {
@@ -88,7 +81,7 @@ router.post('/orders/bulk-status', async (req, res, next) => {
 router.get('/orders/:id', async (req, res, next) => {
 	try {
 		const {id} = req.params
-		if (!id) throw new AppError('Parametre Bulunamadi', 500)
+		if (!id) throw new AppError('Parameter not found', 500)
 		const data = await getSingleOrder(id)
 		res.status(200).send(data)
 	} catch (error) {
@@ -100,7 +93,7 @@ router.get('/orders/:id', async (req, res, next) => {
 router.put('/orders/:id', async (req, res, next) => {
 	try {
 		const {id} = req.params
-		if (!id) throw new AppError('Parametre Bulunamadi', 500)
+		if (!id) throw new AppError('Parameter not found', 500)
 		const data = await updateOrder(id, req.body)
 		res.status(200).send(data)
 	} catch (error) {
@@ -183,21 +176,11 @@ router.get('/orders/:id/audit-log', async (req, res, next) => {
 	}
 })
 
-// GET /api/admin/category/
-router.get('/category/', async (req, res, next) => {
-	try {
-		const data = await getCategoriesforAdmin(req.query)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
 // Description
 // GET /api/admin/shipment
 router.get('/shipment/', async (req, res, next) => {
 	try {
-		if (!req.query) throw new AppError('Parametre Bulunamadi', 500)
+		if (!req.query) throw new AppError('Parameter not found', 500)
 		const data = await getShipments(req.query)
 		res.status(200).send(data)
 	} catch (error) {
@@ -209,7 +192,7 @@ router.get('/shipment/', async (req, res, next) => {
 router.get('/shipment/:id', async (req, res, next) => {
 	try {
 		const {id} = req.params
-		if (!id) throw new AppError('Parametre Bulunamadi', 500)
+		if (!id) throw new AppError('Parameter not found', 500)
 		const data = await getSingleShipment(id)
 		res.status(200).send(data)
 	} catch (error) {
@@ -228,6 +211,22 @@ router.get('/shipment-statuses', async (req, res, next) => {
 	}
 })
 
+// Ship-from addresses: shipping rates are quoted from the default one.
+// GET/POST /api/admin/ship-from, PUT/DELETE /api/admin/ship-from/:id,
+// POST /api/admin/ship-from/:id/default
+const shipFromRoute = (handler) => async (req, res, next) => {
+	try {
+		res.status(200).send(await handler(req))
+	} catch (error) {
+		next(error)
+	}
+}
+router.get('/ship-from', shipFromRoute(() => shipFrom.listShipFrom()))
+router.post('/ship-from', shipFromRoute((req) => shipFrom.createShipFrom(req.body)))
+router.put('/ship-from/:id', shipFromRoute((req) => shipFrom.updateShipFrom(req.params.id, req.body)))
+router.post('/ship-from/:id/default', shipFromRoute((req) => shipFrom.setDefaultShipFrom(req.params.id)))
+router.delete('/ship-from/:id', shipFromRoute((req) => shipFrom.deleteShipFrom(req.params.id)))
+
 // GET /api/admin/carrier-stats
 router.get('/carrier-stats', async (req, res, next) => {
 	try {
@@ -242,7 +241,7 @@ router.get('/carrier-stats', async (req, res, next) => {
 router.put('/shipment/:id', async (req, res, next) => {
 	try {
 		const {id} = req.params
-		if (!id) throw new AppError('Parametre Bulunamadi', 500)
+		if (!id) throw new AppError('Parameter not found', 500)
 		const data = await updateShipment(id,req.body)
 		res.status(200).send(data)
 	} catch (error) {
@@ -276,141 +275,10 @@ router.post('/orderitems/tracking', async (req, res, next) => {
 	}
 })
 
-// POST /api/admin/category/
-router.post('/category/', async (req, res, next) => {
-	try {
-		const data = await addCategoryAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// PUT /api/admin/category/
-router.put('/category/', async (req, res, next) => {
-	try {
-		const data = await updateCategoryAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// DELETE /api/admin/category/
-router.delete('/category/:id', async (req, res, next) => {
-	try {
-		const {id} = req.params
-		if (!id) throw new AppError('Id not found', 500) 
-		await deleteCategoryAdmin(id)
-		res.sendStatus(200)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// GET /api/admin/subcategory/
-router.get('/subcategory', async (req, res, next) => {
-	try {
-		let {search} = req.query
-		const data = await getSubCategoriesforAdmin(decodeURIComponent(search))
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// POST /api/admin/subcategory/
-router.post('/subcategory/', async (req, res, next) => {
-	try {
-		const data = await addSubCategoryAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// PUT /api/admin/subcategory/
-router.put('/subcategory/', async (req, res, next) => {
-	try {
-		const data = await updateSubCategoryAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// DELETE /api/admin/subcategory/
-router.delete('/subcategory/:id', async (req, res, next) => {
-	try {
-		const {id} = req.params
-		if (!id) throw new AppError('Id not found', 500)
-		await deleteImageConnections('subcategory',id)
-		await deleteSubCategoryAdmin(id)
-		res.sendStatus(200)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// GET /api/admin/product
-router.get('/product', async (req, res, next) => {
-	try {
-		let {search} = req.query
-		const data = await getProductsforAdmin(decodeURIComponent(search))
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// POST /api/admin/product/
-router.post('/product/', async (req, res, next) => {
-	try {
-		const data = await addProductAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// PUT /api/admin/product/
-router.put('/product/', async (req, res, next) => {
-	try {
-		const data = await updateProductAdmin(req.body)
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// DELETE /api/admin/product/
-router.delete('/product/:id', async (req, res, next) => {
-	try {
-		const {id} = req.params
-		if (!id) throw new AppError('Id not found', 500)
-		await deleteProductAdmin(id)
-		await deleteImageConnections('product',id)
-		res.sendStatus(200)
-	} catch (error) {
-		next(error)
-	}
-})
-
 // GET /api/admin/catalog-node
 router.get('/catalog-node', async (req, res, next) => {
 	try {
 		const data = await getCatalogNodeTree()
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// GET /api/admin/catalog-node/:id
-router.get('/catalog-node/:id', async (req, res, next) => {
-	try {
-		const { id } = req.params
-		const data = await getCatalogNode(id)
 		res.status(200).send(data)
 	} catch (error) {
 		next(error)
@@ -672,7 +540,7 @@ router.get('/variant/export', async (req, res, next) => {
 // POST /api/admin/variant/bulk-import
 router.post('/variant/bulk-import', upload.single('file'), async (req, res, next) => {
 	try {
-		if (!req.file) throw new AppError('Yüklenecek dosya bulunamadı.', 400)
+		if (!req.file) throw new AppError('No file to upload.', 400)
 		const result = await bulkImportVariantsExcel(req.file, req.user.id)
 		res.status(200).send(result)
 	} catch (error) {

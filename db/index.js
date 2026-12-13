@@ -27,9 +27,32 @@ const db = (module.exports = new sequelize(url, {
 }))
 // pull in our models
 require('./models')
+// db.sync() creates missing tables but never adds a column to an existing
+// one. Each entry is added on first start, with an optional one-time backfill.
+// shortcut: hand-written column steps; move to real migrations (roadmap 6.2) before this list grows.
+const NEW_COLUMNS = [
+    // Existing accounts count as verified, so nobody is locked out by the new rule.
+    { table: 'user', column: 'email_verified_at', type: 'TIMESTAMP WITH TIME ZONE', backfill: 'UPDATE "user" SET "email_verified_at" = NOW()' },
+    { table: 'variant', column: 'stock_quantity', type: 'INTEGER' },
+]
+
+async function ensureColumns() {
+    for (const { table, column, type, backfill } of NEW_COLUMNS) {
+        const [rows] = await db.query(
+            `SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = :table AND column_name = :column`,
+            { replacements: { table, column } }
+        )
+        if (rows.length > 0) continue
+        await db.transaction(async (transaction) => {
+            await db.query(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${type}`, { transaction })
+            if (backfill) await db.query(backfill, { transaction })
+        })
+        console.log(`Added ${table}.${column}`)
+    }
+}
+
 //connection open
 function sync(force = false) {
-    console.log('DB Host:', url)
     console.log('db sync param:force ', force)
     // console.log('db password ', config.password);
     // console.log('db process.env.DATAAPI_DB_PASS ', process.env.DATAAPI_DB_PASS);
@@ -37,8 +60,13 @@ function sync(force = false) {
     return db
         .sync({ force })
         .then(() => console.log(`Synced models to db`, name))
+        .then(ensureColumns)
+        // Resolves to whether it worked: index.js stops the server on false,
+        // while tests that merely load the models are not killed by it.
+        .then(() => true)
         .catch((fail) => {
-            console.log(fail)
+            console.error('Database sync failed:', fail)
+            return false
         })
 }
 
