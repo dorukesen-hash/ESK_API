@@ -10,7 +10,6 @@ router.post('/', claimController.createClaim)
 // admin routes
 // Supports query params: ?limit=20&offset=0&searchTerm=text
 router.get('/', requireAuth, requireAdmin, claimController.adminListClaims)
-router.get('/:id', requireAuth, requireAdmin, claimController.getClaim)
 router.put('/:id/read', requireAuth, requireAdmin, claimController.markRead)
 router.delete('/:id', requireAuth, requireAdmin, claimController.deleteClaim)
 

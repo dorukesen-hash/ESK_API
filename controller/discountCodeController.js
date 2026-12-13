@@ -18,6 +18,7 @@ const normalizePayload = (data) => {
     if (type === 'percent' && (parseFloat(value) <= 0 || parseFloat(value) > 100)) {
         throw new AppError('Percent value must be between 0 and 100.', 400);
     }
+    if (type === 'fixed' && parseFloat(value) < 0) throw new AppError('Amount cannot be negative.', 400);
 
     return {
         code: String(code).trim().toUpperCase(),

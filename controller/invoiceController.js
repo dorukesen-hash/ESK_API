@@ -118,7 +118,7 @@ function renderInvoiceHTML(invoice) {
                 <td>${escapeHtml(item.title || '')}</td>
                 <td>${escapeHtml(item.quantity || '')}</td>
                 <td>${escapeHtml(item.price || '')}</td>
-                <td>${escapeHtml((item.quantity && item.price) ? (item.quantity * item.price).toFixed(2) : item.amount || '')}</td>
+                <td>${escapeHtml(item.amount === '' || item.amount == null ? '' : Number(item.amount).toFixed(2))}</td>
             </tr>
             `).join('')}
         </tbody>
@@ -164,8 +164,11 @@ const generateInvoicePDF = async (orderId) => {
         stock: item.code || '',
         title: item.title || '',
         quantity: item.quantity || '',
-        price: item.price || '',
-        amount: (item.quantity && item.price) ? (item.quantity * item.price) : item.amount || '',
+        // OrderItem.price is the whole line (unit price x quantity), so the
+        // rate is derived from it - multiplying it by quantity again was
+        // overstating every multi-unit line.
+        price: item.quantity > 0 ? (Number(item.price) / item.quantity).toFixed(2) : '',
+        amount: Number(item.price) || 0,
     }));
 
     // If shipmentId exists, fetch shipment and add as line item if totalPrice exists
@@ -176,11 +179,11 @@ const generateInvoicePDF = async (orderId) => {
             shipmentLineItem = {
                 index: invoiceLineItems.length + 1,
                 date: shipment.createdAt || order.invoice_date || order.createdAt,
-                product: 'Shipment',
-                description: shipment.name || 'Shipment Fee',
-                qty: 1,
-                rate: shipment.totalPrice,
-                amount: shipment.totalPrice
+                stock: '',
+                title: 'Freight',
+                quantity: 1,
+                price: Number(shipment.totalPrice).toFixed(2),
+                amount: Number(shipment.totalPrice) || 0
             };
             invoiceLineItems.push(shipmentLineItem);
         }
@@ -253,13 +256,16 @@ const generateInvoicePDF = async (orderId) => {
             '--disable-gpu',
         ]
      });
-    const page = await browser.newPage();
-    const html = renderInvoiceHTML(invoice);
+    try {
+        const page = await browser.newPage();
+        const html = renderInvoiceHTML(invoice);
 
-    await page.setContent(html, { waitUntil: 'networkidle0'});
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: '10px' });
-    await browser.close();
-    return Buffer.from(pdfBuffer);
+        await page.setContent(html, { waitUntil: 'networkidle0'});
+        const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: '10px' });
+        return Buffer.from(pdfBuffer);
+    } finally {
+        await browser.close();
+    }
 };
 
 function renderPackingSlipHTML(slip) {
@@ -365,11 +371,14 @@ const generatePackingSlipPDF = async (orderId) => {
             '--disable-gpu',
         ]
     });
-    const page = await browser.newPage();
-    await page.setContent(renderPackingSlipHTML(slip), { waitUntil: 'networkidle0' });
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: '10px' });
-    await browser.close();
-    return Buffer.from(pdfBuffer);
+    try {
+        const page = await browser.newPage();
+        await page.setContent(renderPackingSlipHTML(slip), { waitUntil: 'networkidle0' });
+        const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: '10px' });
+        return Buffer.from(pdfBuffer);
+    } finally {
+        await browser.close();
+    }
 };
 
 module.exports = {

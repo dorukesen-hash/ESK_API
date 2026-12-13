@@ -1,9 +1,9 @@
 const Stripe = require("stripe");
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 const models = require("../db/models");
-const { resolveOrderPricing } = require("../utils/pricing");
+const { resolveOrderPricing, assertPurchasable } = require("../utils/pricing");
 const AppError = require("../utils/appError");
-const { hashItems, toCents, validPriceCents, isQuotedPrice } = require("../utils/shippingQuotes");
+const { hashItems, toCents, validPriceCents, isQuotedPrice, isQuotedPriceAnyZip } = require("../utils/shippingQuotes");
 const { qualifiesForFreeShipping } = require("../utils/shippingRules");
 
 // The charge amount is computed here, server-side, from real catalog prices -
@@ -13,7 +13,7 @@ const { qualifiesForFreeShipping } = require("../utils/shippingRules");
 // firstOrderOnly code for logged-in users, same as createOrder, so the two
 // stay in agreement on the final amount.
 exports.createPaymentIntent = async (data, reqUser) => {
-    const { items, shipping, currency = "usd", discountCode, billing, recipient } = data;
+    const { items, shipping, discountCode, billing, recipient } = data;
 
     if (!Array.isArray(items) || items.length === 0) {
         throw new AppError("Cart is empty.", 400);
@@ -26,16 +26,20 @@ exports.createPaymentIntent = async (data, reqUser) => {
     // (which re-fetches the full user). Re-fetch here so both agree.
     const user = reqUser?.id ? await models.User.findByPk(reqUser.id) : null;
 
-    const { subtotal, itemsSubtotal } = await resolveOrderPricing({ items, user, discountCode, models });
+    const { subtotal, lines } = await resolveOrderPricing({ items, user, discountCode, models });
+    assertPurchasable(lines);
 
     // The shipping charge used to be whatever number the browser sent (0, or
     // a negative value that discounted the items). It now has to be a price
     // one of the shipping-rate endpoints quoted for exactly this cart - or
     // nothing at all once the cart reaches the free-shipping threshold.
     let shippingCents = 0;
-    if (!qualifiesForFreeShipping(itemsSubtotal)) {
+    if (!qualifiesForFreeShipping(subtotal)) {
         shippingCents = validPriceCents(shipping?.price);
-        if (shippingCents === null || !(await isQuotedPrice(items, shipping.price))) {
+        const quoted = recipient?.zip
+            ? await isQuotedPrice(items, recipient.zip, shipping.price)
+            : await isQuotedPriceAnyZip(items, shipping.price);
+        if (shippingCents === null || !quoted) {
             throw new AppError("Shipping quote expired or invalid. Please select a shipping option again.", 400);
         }
     }
@@ -46,7 +50,7 @@ exports.createPaymentIntent = async (data, reqUser) => {
     // refuses to attach it to an order for any other set of items.
     const paymentIntent = await stripe.paymentIntents.create({
         amount,
-        currency,
+        currency: "usd",
         metadata: {
             itemsHash: hashItems(items),
             shippingPrice: (shippingCents / 100).toFixed(2),

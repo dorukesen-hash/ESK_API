@@ -9,29 +9,14 @@ const requireAdminForWrites = require('../middleware/requireAdminForWrites')
 const accountRouter = require('./accountRouter');
 const adminRouter = require('./adminRouter');
 const authRouter = require('./authRouter');
-const carrierPriceRouter = require('./carrierPriceRouter');
 const carrierRouter = require('./carrierRouter');
 const categoryRouter = require('./categoryRouter');
 const catalogNodeRouter = require('./catalogNodeRouter');
-const cookieRouter = require('./cookieRouter');
-const customerRouter = require('./customerRouter');
-const deciRouter = require('./deciRouter');
 const discountCodeRouter = require('./discountCodeRouter');
-const descriptionRouter = require('./descriptionRouter');
-const dimensionRouter = require('./dimensionRouter');
 const invoiceRouter = require('./invoiceRouter');
 const claimRouter = require('./claimRouter');
-const orderItemRouter = require('./orderItemRouter');
-const orderItemStatusRouter = require('./orderItemStatusRouter');
 const orderRouter = require('./orderRouter');
 const orderStatusRouter = require('./orderStatusRouter');
-const packageInfoRouter = require('./packageInfoRouter');
-const palletInfoRouter = require('./palletInfoRouter');
-const priceRouter = require('./priceRouter');
-const productRouter = require('./productRouter');
-const r2Router = require('./r2Router');
-const specificationRouter = require('./specificationRouter');
-const subCategoryController = require('./subCategoryRouter');
 const userRouter = require('./userRouter');
 const variantRouter = require('./variantRouter');
 const imageRouter = require('./imageRouter');
@@ -41,6 +26,7 @@ const stripeRouter = require('./stripeRouter')
 const shippingProfile = require('./shippingProfile')
 const featuredRouter = require('./featuredRouter')
 const searchRouter = require('./searchRouter')
+const checkoutRouter = require('./checkoutRouter')
 
 /// Routers
 // A
@@ -51,16 +37,11 @@ api.use('/admin', adminRouter)
 // C
 api.use('/carriers', requireAdminForWrites, carrierRouter)
 api.use('/cart', cartRouter)
-api.use('/carrierprice', requireAdminForWrites, carrierPriceRouter)
+api.use('/checkout', checkoutRouter)
 api.use('/category', requireAdminForWrites, categoryRouter)
 api.use('/catalog-node', catalogNodeRouter)
-api.use('/customer', requireAuth, requireAdmin, customerRouter)
-api.use('/cookie', cookieRouter)
 // D
-api.use('/deci', requireAdminForWrites, deciRouter)
 api.use('/discount-codes', discountCodeRouter)
-api.use('/description', requireAdminForWrites, descriptionRouter)
-api.use('/dimension', requireAdminForWrites, dimensionRouter)
 // F
 api.use('/featured', requireAdminForWrites, featuredRouter )
 // G
@@ -71,22 +52,13 @@ api.use('/claims', claimRouter)
 // M
 // O
 api.use('/orders', orderRouter)
-api.use('/orderitem', requireAuth, requireAdmin, orderItemRouter)
 api.use('/orderstatuses', requireAdminForWrites, orderStatusRouter)
-api.use('/orderitemstatuses', requireAdminForWrites, orderItemStatusRouter)
 // P
-api.use('/package', requireAdminForWrites, packageInfoRouter)
-api.use('/pallet', requireAdminForWrites, palletInfoRouter)
-api.use('/price', requireAdminForWrites, priceRouter)
-api.use('/product', requireAdminForWrites, productRouter)
 // Q
 // R
-api.use('/r2', requireAuth, requireAdmin, r2Router)
 // S
 api.use('/search', searchRouter)
 api.use('/shippingprofiles',shippingProfile)
-api.use('/specification', requireAdminForWrites, specificationRouter)
-api.use('/subcategory', requireAdminForWrites, subCategoryController)
 api.use('/stripe',stripeRouter)
 
 api.use('/services', servicesRouter)

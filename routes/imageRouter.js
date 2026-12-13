@@ -1,8 +1,8 @@
 const express = require('express');
 const multer = require('multer');
-const { uploadImage, removeImage, removeImages} = require('../controller/r2Controller');
-const { addImage, getImageByID, deleteImage, getImages, deleteImageConnections} = require('../controller/imageController');
-const {Variant, Subcategory, SubcategoryImages, ProductImages, VariantImages, CatalogNodeImages} = require("../db/models");
+const { uploadImage, removeImages } = require('../controller/r2Controller');
+const { addImage, deleteImage, getImages, deleteImageConnections } = require('../controller/imageController');
+const { SubcategoryImages, ProductImages, VariantImages, CatalogNodeImages } = require("../db/models");
 
 const router = express.Router();
 const storage = multer.memoryStorage();
@@ -12,19 +12,19 @@ const upload = multer({ storage: storage });
 router.post('/upload', upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
-            return res.status(400).json({ message: 'Yüklenecek dosya bulunamadı.' });
+            return res.status(400).json({ message: 'No file to upload.' });
         }
         const r2Response = await uploadImage(req.file); //add image to R2 and save response URL
         const savedImage = await addImage(r2Response); //save URL to database
 
         res.status(201).json({
-            message: 'Resim başarıyla yüklendi ve URL veritabanına kaydedildi.',
+            message: 'Image uploaded and its URL saved to the database.',
             data: savedImage,
         });
     } catch (error) {
         console.error('❌ İşlem sırasında hata:', error);
         res.status(500).json({
-            message: 'Resim yükleme ve URL kaydetme başarısız.',
+            message: 'Image upload or URL save failed.',
             error: error.message,
         });
     }
@@ -94,37 +94,5 @@ router.post('/delete', async (req, res) => {
     }
   });
   
-
-//Get all images of a SubCategory
-//GET api/images/subcategory/:name
-router.get('/subcategory/:name', async (req, res) => {
-    try {
-        const categoryName = req.params.name;
-
-        const images = await Image.findAll({
-            include: [
-                {
-                    model: Variant,
-                    include: [
-                        {
-                            model: Subcategory,
-                            where: { name: categoryName },
-                        }
-                    ]
-                }
-            ]
-        });
-
-        if (!images.length) {
-            return res.status(404).json({ message: 'No images found for this category' });
-        }
-
-        res.json(images.map(image => image.url));
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error' });
-    }
-});
-
 
 module.exports = router;

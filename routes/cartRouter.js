@@ -10,6 +10,18 @@ const cookieOptions = {
     maxAge: 1000 * 60 * 60 * 24 * 365, // 1 year
 };
 
+// The cart cookie is whatever the browser sends. A value that is not JSON
+// used to throw outside any try/catch, which in an async handler is an
+// unhandled rejection - one request with a broken cookie stopped the process.
+const readCartCookie = (req) => {
+    try {
+        const cart = JSON.parse(req.cookies?.userCart || "[]");
+        return Array.isArray(cart) ? cart : [];
+    } catch {
+        return [];
+    }
+};
+
 // /cart/
 router.get('/', async (req, res, next) => {
     const user = req.user;
@@ -17,7 +29,7 @@ router.get('/', async (req, res, next) => {
     if (rawCart === undefined) {
         return res.status(400).json({ message: "Bad request! Cart is corrupted" });
     }
-    const cart = JSON.parse(rawCart) || [];
+    const cart = readCartCookie(req);
 
     try {
         if (!user) {
@@ -42,8 +54,8 @@ router.get('/', async (req, res, next) => {
 router.put('/update', async (req, res, next) => {
     const user = req.user;
     const rawCart = req.cookies?.userCart;
-    let cart = JSON.parse(rawCart || "[]");
-    const item = req.body;
+    let cart = readCartCookie(req);
+    const item = req.body || {};
 
     if (!item.id || typeof item.quantity !== 'number') {
         return res.status(400).json({ message: "Invalid item data." });
@@ -75,8 +87,8 @@ router.put('/update', async (req, res, next) => {
 router.delete('/delete', async (req, res, next) => {
     const user = req.user;
     const rawCart = req.cookies?.userCart;
-    let cart = JSON.parse(rawCart || "[]");
-    const { id } = req.body;
+    let cart = readCartCookie(req);
+    const { id } = req.body || {};
 
     try {
         if (!user) {

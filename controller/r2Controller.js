@@ -1,108 +1,95 @@
 const s3 = require('../utils/r2');
 const path = require('path');
+const {
+    ListObjectsV2Command,
+    PutObjectCommand,
+    HeadObjectCommand,
+    DeleteObjectCommand,
+} = require('@aws-sdk/client-s3');
 
 const getAllImages = async () => {
-    return new Promise((resolve, reject) => {
-        const params = {
-            Bucket: process.env.R2_BUCKET,
-        };
+    try {
+        const data = await s3.send(new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET }));
 
-        s3.listObjectsV2(params, (err, data) => {
-            if (err) {
-                console.error('R2 Error:', err);
-                return reject(err);
-            }
+        if (!data.Contents || data.Contents.length === 0) {
+            console.warn('No content in server!');
+            return [];
+        }
 
-            if (!data.Contents || data.Contents.length === 0) {
-                console.warn('No content in server!');
-                return resolve([]);
-            }
-
-            const imageUrls = data.Contents.map((item) => {
-                return `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}/${item.Key}`;
-            });
-
-            resolve(imageUrls);
+        return data.Contents.map((item) => {
+            return `${process.env.R2_ENDPOINT}/${process.env.R2_BUCKET}/${item.Key}`;
         });
-    });
+    } catch (err) {
+        console.error('R2 Error:', err);
+        throw err;
+    }
 };
 
 const uploadImage = async (file) => {
-    return new Promise((resolve, reject) => {
-        const fileName = `images/${Date.now()}_${path.basename(file.originalname)}`;
-        const params = {
-            Bucket: process.env.R2_BUCKET,
-            Key: fileName,
-            Body: file.buffer,
-            ContentType: file.mimetype,
-            ACL: 'public-read',
-        };
+    const fileName = `images/${Date.now()}_${path.basename(file.originalname)}`;
+    const params = {
+        Bucket: process.env.R2_BUCKET,
+        Key: fileName,
+        Body: file.buffer,
+        ContentType: file.mimetype,
+        ACL: 'public-read',
+    };
 
-        s3.upload(params, (err, data) => {
-            if (err) {
-                console.error('❌ Yükleme sırasında hata:', err);
-                return reject(err);
-            }
-            console.log('✅ Resim başarıyla yüklendi:', data.Location);
-            const imageName = data.Location.split('images')[1]; //extracts image name from URL
-            resolve(`images${imageName}`);
-        });
-    });
+    try {
+        await s3.send(new PutObjectCommand(params));
+    } catch (err) {
+        console.error('❌ Yükleme sırasında hata:', err);
+        throw err;
+    }
+    console.log('✅ Resim başarıyla yüklendi:', fileName);
+    // Same value the v2 code derived from data.Location: the object key.
+    return fileName;
 };
 
 // Delete image from server
 // Key must be last part of the url, like:"images/1740069288942_il_794xN.6353378249_hn6p.jpeg"
 const removeImage = async (url) => {
+    const params = {
+        Bucket: process.env.R2_BUCKET,
+        Key: url,
+    };
 
-    return new Promise(async (resolve, reject) => {
-        const params = {
-            Bucket: process.env.R2_BUCKET,
-            Key: url,
-        };
-
-        // not working properly, but need this to validate image with key exists in R2
-        await s3.headObject(params, (err, data) => {
-            if (err) {
-                //console.error('R2 Error:', err);
-            }
-            //resolve("error deleting Image from server!");
-        })
-
-        await s3.deleteObject(params, (err) => {
-            if (err) {
-                console.error('Error deleting Image:', err);
-                return reject(err);
-            }
-            console.log('Image removed from server:', url);
-            resolve(`Image removed from server: ${url}`);
-        });
+    // not working properly, but need this to validate image with key exists in R2
+    await s3.send(new HeadObjectCommand(params)).catch(() => {
+        //resolve("error deleting Image from server!");
     });
+
+    try {
+        await s3.send(new DeleteObjectCommand(params));
+    } catch (err) {
+        console.error('Error deleting Image:', err);
+        throw err;
+    }
+    console.log('Image removed from server:', url);
+    return `Image removed from server: ${url}`;
 };
 
 const removeImages = async (urls) => {
 
     return Promise.all(
-      urls.map(url => {
+      urls.map(async url => {
         const key = url; // Eğer sadece filename'si gerekiyorsa `url.split('/').pop()` yapabilirsin
         const params = {
           Bucket: process.env.R2_BUCKET,
           Key: key,
         };
-  
-        return new Promise((resolve, reject) => {
-          s3.deleteObject(params, (err) => {
-            if (err) {
-              console.error(`Error deleting ${key} from R2:`, err);
-              return reject(err);
-            }
-            console.log(`Deleted from R2: ${key}`);
-            resolve();
-          });
-        });
+
+        try {
+          await s3.send(new DeleteObjectCommand(params));
+        } catch (err) {
+          console.error(`Error deleting ${key} from R2:`, err);
+          throw err;
+        }
+        console.log(`Deleted from R2: ${key}`);
       })
     );
   };
-  
+
 
 module.exports = {
     getAllImages,

@@ -10,7 +10,8 @@ const { logOrderChange } = require('./orderAuditController');
 const { ensureCustomerForUser } = require('./customerController');
 const { calculatePalletPacking } = require('../utils/palletPacking');
 const { assertValidItems, verifyPaymentForOrder } = require('../utils/paymentVerification');
-const { qualifiesForFreeShipping } = require('../utils/shippingRules');
+const { takeStock, releaseStock } = require('../utils/stock');
+const { quotedCarrierName } = require('../utils/shippingQuotes');
 const Stripe = require('stripe');
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 const XLSX = require('xlsx');
@@ -159,7 +160,7 @@ const getOrders = async (data) => {
   const whereConditions = buildOrderWhereConditions({ id, searchType, searchValue, status, dateFrom, dateTo });
 
   const result = await Order.findAndCountAll({
-    limitx,
+    limit: limitx,
     offset,
     order,
     where: createAndWhere(whereConditions),
@@ -233,14 +234,14 @@ const exportOrdersExcel = async (filters) => {
   });
 
   const rows = orders.map(o => ({
-    'Sipariş No': o.orderNumber,
-    'Alıcı': o.name || '',
-    'E-posta': o.email || '',
-    'Telefon': o.phone || '',
-    'Durum': STATUS_NAMES[o.orderstatusId] || '',
-    'Tutar': parseFloat(o.price) || 0,
-    'Tarih': o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '',
-    'Takip No': o.trackingNumber || '',
+    'Order No': o.orderNumber,
+    'Recipient': o.name || '',
+    'Email': o.email || '',
+    'Phone': o.phone || '',
+    'Status': STATUS_NAMES[o.orderstatusId] || '',
+    'Amount': parseFloat(o.price) || 0,
+    'Date': o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '',
+    'Tracking No': o.trackingNumber || '',
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -353,6 +354,17 @@ const updateOrder = async (id, data) => {
     await Order.update({...shippingAddress,extra_informations :{adminNote} }, { where: { id:id } });
 }
 
+// What a status change does to stock: cancelling puts the units back,
+// re-opening a cancelled order takes them out again. A refunded order is
+// left alone either way - staff restock by hand once the goods are back.
+const stockMoveForStatusChange = (oldStatusId, newStatusId) => {
+  if (oldStatusId === newStatusId) return null;
+  if (oldStatusId === REFUNDED_STATUS_ID || newStatusId === REFUNDED_STATUS_ID) return null;
+  if (newStatusId === CANCELLED_STATUS_ID) return 'release';
+  if (oldStatusId === CANCELLED_STATUS_ID) return 'take';
+  return null;
+};
+
 const updateOrderStatus = async (data, actorUserId) => {
 
   const order = await Order.findOne({where: { id: data.orderId}})
@@ -367,10 +379,21 @@ const updateOrderStatus = async (data, actorUserId) => {
   if (newStatusId === CANCELLED_STATUS_ID && order.isPaid && order.orderstatusId !== REFUNDED_STATUS_ID) {
     throw new AppError('This order is paid. Refund it before marking it Cancelled.', 400);
   }
+  // Only refundOrder/refundOrderItem set "Refunded" - once the money is really back.
+  if (newStatusId === REFUNDED_STATUS_ID && oldStatusId !== REFUNDED_STATUS_ID) {
+    throw new AppError('"Refunded" cannot be set by hand. Use the refund action on the order.', 400);
+  }
 
   order.orderstatusId = newStatusId
 
-  await order.save();
+  const stockMove = stockMoveForStatusChange(oldStatusId, newStatusId);
+  await Order.sequelize.transaction(async (transaction) => {
+    await order.save({ transaction });
+    if (!stockMove) return;
+    const items = await OrderItem.findAll({ where: { orderId: order.id }, transaction });
+    const lines = items.filter((item) => item.variant_id).map((item) => ({ variantId: item.variant_id, quantity: item.quantity }));
+    await (stockMove === 'release' ? releaseStock : takeStock)(lines, transaction);
+  });
 
   if (oldStatusId !== newStatusId) {
     await logOrderChange({
@@ -409,6 +432,9 @@ const completeOrder = async (data, actorUserId) => {
   // "has this order already been marked complete."
   if (order.orderstatusId === 3) {
       return;
+  }
+  if (order.orderstatusId === CANCELLED_STATUS_ID || order.orderstatusId === REFUNDED_STATUS_ID) {
+    throw new AppError('A cancelled or refunded order cannot be completed.', 400);
   }
 
   // Update the SAME Shipment row createOrder() created at checkout time
@@ -476,7 +502,8 @@ const refundOrder = async (orderId, actorUserId, amount) => {
     refundParams.amount = amountCents;
   }
 
-  const refund = await stripe.refunds.create(refundParams);
+  // Stripe's reason (e.g. more than is left to refund) is what the admin needs to see.
+  const refund = await stripe.refunds.create(refundParams).catch((err) => { throw new AppError(err.message, 400); });
 
   // amount_refunded lives on the Charge, not the PaymentIntent - sum every
   // refund issued against this PaymentIntent instead of trusting a single
@@ -515,6 +542,18 @@ const refundOrder = async (orderId, actorUserId, amount) => {
 // movement (wire transfer, etc.) happens outside the system. This is
 // distinct from updateOrderItems, which is for correcting a mistake
 // (wrong price/quantity entered) and mutates the record directly.
+//
+// OrderItem.price is the line total before the order's discount code, so the
+// refund is scaled by what was really paid for the goods. `itemsSubtotal` is
+// the sum of every OrderItem.price on the order. The admin UI shows the same formula.
+const itemRefundAmount = (item, qty, itemsSubtotal, discountAmount) => {
+  if (!(item.quantity > 0)) return 0;
+  const discount = Math.min(parseFloat(discountAmount) || 0, itemsSubtotal);
+  const full = Number(item.price) / item.quantity * qty;
+  const amount = itemsSubtotal > 0 ? full * (itemsSubtotal - discount) / itemsSubtotal : full;
+  return Math.round(amount * 100) / 100;
+};
+
 const refundOrderItem = async (orderId, orderItemId, quantity, actorUserId) => {
   const order = await Order.findByPk(orderId);
   if (!order) throw new AppError('Order not found.', 404);
@@ -538,13 +577,18 @@ const refundOrderItem = async (orderId, orderItemId, quantity, actorUserId) => {
     throw new AppError(`Only ${remaining} unit(s) remain to be refunded on this item.`, 400);
   }
 
-  const unitPrice = item.quantity > 0 ? Number(item.price) / item.quantity : 0;
-  const amount = Math.round(unitPrice * qty * 100) / 100;
+  const orderItems = await OrderItem.findAll({ where: { orderId } });
+  const itemsSubtotal = orderItems.reduce((sum, i) => sum + Number(i.price), 0);
+  const amount = itemRefundAmount(item, qty, itemsSubtotal, order.discountAmount);
 
   const transaction = await Transaction.findOne({ where: { orderId }, order: [['id', 'DESC']] });
   let stripeRefundId = null;
   if (transaction?.payment_id) {
-    const refund = await stripe.refunds.create({ payment_intent: transaction.payment_id, amount: Math.round(amount * 100) });
+    // The key makes a repeated click or retry return the same refund instead of paying twice.
+    const refund = await stripe.refunds.create(
+      { payment_intent: transaction.payment_id, amount: Math.round(amount * 100) },
+      { idempotencyKey: `item-${orderItemId}-${alreadyRefunded}-${qty}` }
+    ).catch((err) => { throw new AppError(err.message, 400); });
     stripeRefundId = refund.id;
   }
 
@@ -567,19 +611,15 @@ const refundOrderItem = async (orderId, orderItemId, quantity, actorUserId) => {
     const totalRefundedCents = refundsList.data.reduce((sum, r) => sum + r.amount, 0);
     isFullyRefunded = totalRefundedCents >= paymentIntent.amount;
   } else {
-    // order.price nets out any order-level discount and includes shipping,
-    // neither of which item-level refunds (based on each OrderItem's own,
-    // never-discount-adjusted price) can ever add up to - compare against
-    // the items' own undiscounted subtotal instead. Shipping/discount
+    // order.price includes shipping, which item-level refunds can never add
+    // up to, and each refund is discount-scaled and rounded on its own - so
+    // "everything is back" is counted in units, not dollars. Shipping
     // reconciliation for a full-order refund stays a manual staff decision,
     // same as updateOrderItems already disclaims for Stripe.
     const allItems = await OrderItem.findAll({ where: { orderId }, include: [{ model: OrderItemRefund }] });
-    const itemsSubtotal = allItems.reduce((sum, i) => sum + Number(i.price), 0);
-    const totalRefunded = allItems.reduce(
-      (sum, i) => sum + (i.order_item_refunds || []).reduce((s, r) => s + Number(r.amount), 0),
-      0
+    isFullyRefunded = allItems.length > 0 && allItems.every(
+      (i) => (i.order_item_refunds || []).reduce((s, r) => s + r.quantity, 0) >= i.quantity
     );
-    isFullyRefunded = itemsSubtotal > 0 && totalRefunded >= itemsSubtotal;
   }
   if (isFullyRefunded) {
     order.orderstatusId = REFUNDED_STATUS_ID;
@@ -597,6 +637,27 @@ const refundOrderItem = async (orderId, orderItemId, quantity, actorUserId) => {
 // a delta. Recomputes and stores the new Order.price, but never touches
 // Stripe: any balance owed or to give back is a manual staff decision
 // (via refundOrder, now partial-capable, or handled outside the system).
+//
+// Stock follows the edit: per variant, only the difference between the old
+// and the new quantity moves. Rows are { variant_id, quantity }.
+const stockMovesForItemEdit = (beforeRows, afterRows) => {
+  const change = new Map();
+  const add = (rows, sign) => {
+    for (const row of rows) {
+      if (row.variant_id) change.set(row.variant_id, (change.get(row.variant_id) || 0) + sign * row.quantity);
+    }
+  };
+  add(beforeRows, -1);
+  add(afterRows, 1);
+  const take = [];
+  const release = [];
+  for (const [variantId, diff] of change) {
+    if (diff > 0) take.push({ variantId, quantity: diff });
+    if (diff < 0) release.push({ variantId, quantity: -diff });
+  }
+  return { take, release };
+};
+
 const updateOrderItems = async (orderId, items, actorUserId) => {
   const order = await Order.findByPk(orderId);
   if (!order) throw new AppError('Order not found.', 404);
@@ -604,54 +665,80 @@ const updateOrderItems = async (orderId, items, actorUserId) => {
 
   const existing = await OrderItem.findAll({ where: { orderId } });
   const keepIds = new Set(items.filter(i => i.id).map(i => Number(i.id)));
-
-  for (const row of existing) {
-    if (!keepIds.has(row.id)) {
-      await row.destroy(); // soft delete - OrderItem is paranoid: true
-    }
-  }
+  const before = existing.map((row) => ({ variant_id: row.variant_id, quantity: row.quantity }));
+  // A cancelled order's units are already back on the shelf; a refunded one is restocked by hand.
+  const movesStock = order.orderstatusId !== CANCELLED_STATUS_ID && order.orderstatusId !== REFUNDED_STATUS_ID;
 
   const survivors = [];
-  for (const item of items) {
-    const quantity = parseInt(item.quantity, 10) || 0;
-    const price = parseFloat(item.price) || 0;
-    if (item.id) {
-      const row = existing.find(r => r.id === Number(item.id));
-      if (!row) continue;
-      row.quantity = quantity;
-      row.price = price;
-      if (item.title != null) row.title = item.title;
-      await row.save();
-      survivors.push(row);
-    } else {
-      let variant = null;
-      if (item.variantId) {
-        variant = await Variant.findOne({ where: { id: item.variantId }, include: [{ model: VariantImages, include: [{ model: Image }] }] });
-      }
-      const imageUrl = variant?.variant_images?.length > 0 ? variant.variant_images[0]?.url : null;
-      const created = await OrderItem.create({
-        title: item.title || variant?.title || '',
-        code: variant?.sku || item.code || '',
-        price,
-        quantity,
-        orderId,
-        imgurl: imageUrl,
-        variant_id: item.variantId || null,
-      });
-      survivors.push(created);
-    }
-  }
-
-  const newTotal = survivors.reduce((sum, i) => sum + (parseFloat(i.price) || 0), 0) + (parseFloat(order.shippingCharges) || 0);
   const oldPrice = order.price;
-  order.price = newTotal;
-  await order.save();
+  let newTotal;
+  // Lines, stock and the order total change together or not at all.
+  await Order.sequelize.transaction(async (transaction) => {
+    for (const row of existing) {
+      if (!keepIds.has(row.id)) {
+        await row.destroy({ transaction }); // soft delete - OrderItem is paranoid: true
+      }
+    }
+
+    for (const item of items) {
+      const quantity = parseInt(item.quantity, 10) || 0;
+      const price = parseFloat(item.price) || 0;
+      if (item.id) {
+        const row = existing.find(r => r.id === Number(item.id));
+        if (!row) continue;
+        row.quantity = quantity;
+        row.price = price;
+        if (item.title != null) row.title = item.title;
+        await row.save({ transaction });
+        survivors.push(row);
+      } else {
+        let variant = null;
+        if (item.variantId) {
+          variant = await Variant.findOne({ where: { id: item.variantId }, include: [{ model: VariantImages, include: [{ model: Image }] }] });
+        }
+        const imageUrl = variant?.variant_images?.length > 0 ? variant.variant_images[0]?.url : null;
+        const created = await OrderItem.create({
+          title: item.title || variant?.title || '',
+          code: variant?.sku || item.code || '',
+          price,
+          quantity,
+          orderId,
+          imgurl: imageUrl,
+          variant_id: item.variantId || null,
+        }, { transaction });
+        survivors.push(created);
+      }
+    }
+
+    if (movesStock) {
+      const { take, release } = stockMovesForItemEdit(before, survivors);
+      await takeStock(take, transaction);
+      await releaseStock(release, transaction);
+    }
+
+    const itemsTotal = survivors.reduce((sum, i) => sum + (parseFloat(i.price) || 0), 0);
+    newTotal = Math.max(0, itemsTotal - (parseFloat(order.discountAmount) || 0)) + (parseFloat(order.shippingCharges) || 0);
+    order.price = newTotal;
+    await order.save({ transaction });
+  });
 
   await logOrderChange({
     orderId: order.id, actorUserId, action: 'items_edit', field: 'price', oldValue: oldPrice, newValue: newTotal,
   });
 
   return { order, items: survivors };
+};
+
+// order.price is the full amount charged, shipping included - the email
+// used to show it as the subtotal and then add shipping a second time.
+const orderEmailTotals = (orderPrice, shippingPrice) => {
+  const total = parseFloat(orderPrice) || 0;
+  const shipping = parseFloat(shippingPrice) || 0;
+  return {
+    subtotal: (total - shipping).toFixed(2),
+    shipping: shipping.toFixed(2),
+    price: total.toFixed(2),
+  };
 };
 
 // Shared by createOrder (right after placing) and resendOrderConfirmation
@@ -666,15 +753,17 @@ const sendOrderConfirmationEmail = async (order, orderItemsList, billingName, sh
     imgurl: item.imgurl
   }));
 
+  const totals = orderEmailTotals(order.price, shippingTotalPrice);
   await sendEmail({
     email: order.email,
+    // The company gets every order confirmation too - nobody was told when
+    // an order came in.
+    bcc: process.env.ORDER_NOTIFY_EMAIL || "info@eskpackaging.com",
     subject: "ESK Packaging - Order Success",
     username: billingName || "Customer",
     orderNumber: order.orderNumber,
-    subtotal: order.price || 0,
     items: itemsx,
-    price: String(parseFloat(order.price) + parseFloat(shippingTotalPrice || 0) || 0),
-    shipping: shippingTotalPrice || 0,
+    ...totals,
     message: "Your order has been placed.",
   });
 };
@@ -730,9 +819,22 @@ function buildGuestLookupWhere({ email, orderNumber }) {
   // joins Billing, which has its own email column; an unqualified
   // reference is ambiguous the moment both tables are in the same query
   // (found by running this against the real DB, not by inspection).
-  const conditions = [whereFn(fn('LOWER', col('order.email')), normalizedEmail)]
-  if (orderNumber) conditions.push({ orderNumber: String(orderNumber).trim() })
-  return { [Op.and]: conditions }
+  // Both are required: an email alone used to return every order placed
+  // under it - name, address and phone included - to anyone who knew it.
+  const normalizedOrderNumber = String(orderNumber ?? '').trim()
+  if (!normalizedOrderNumber) {
+    const error = new Error('Order number is required.')
+    error.statusCode = 400
+    error.status = 'fail'
+    error.isOperational = true
+    throw error
+  }
+  return {
+    [Op.and]: [
+      whereFn(fn('LOWER', col('order.email')), normalizedEmail),
+      { orderNumber: normalizedOrderNumber },
+    ],
+  }
 }
 
 // A guest with more orders than this under one email is an extreme outlier
@@ -823,6 +925,68 @@ const orderResponse = (order) => ({
   message: 'Order created successfully!',
 });
 
+// Who an order belongs to: the logged-in shopper, else the account that
+// already uses the billing email, else a new password-less guest account.
+// Also returns that owner's Customer row (created on first order).
+const resolveOrderOwner = async (userInfo, billing) => {
+  let foundUser;
+  if (userInfo) {
+    foundUser = await User.findOne({ where: { id: userInfo.id } });
+  }
+  if (!foundUser) {
+    foundUser = await User.findOne({ where: { email: billing.email } });
+    if (!foundUser) {
+      try {
+        foundUser = await User.create({
+          name: billing.firstname,
+          surname: billing.lastname,
+          password: "",
+          email: billing.email,
+          isActive: true,
+        });
+      } catch (err) {
+        // Two requests for the same new guest can arrive at once.
+        if (err.name !== 'SequelizeUniqueConstraintError') throw err;
+        foundUser = await User.findOne({ where: { email: billing.email } });
+      }
+    }
+  }
+
+  // Account pricing (special prices, blanket discount, first-order code)
+  // only applies to a shopper who is actually logged in. A guest checkout
+  // that merely types a registered customer's email must not be priced as
+  // that customer.
+  const pricingUser = userInfo ? foundUser : null;
+
+  let myCustomer = await Customer.findOne({ where: { userId: foundUser.id } });
+  if (!myCustomer) {
+    myCustomer = await Customer.findOne({ where: { email: billing.email } });
+  }
+  if (!myCustomer) {
+    myCustomer = await Customer.create({
+      name: fullName(billing.firstname, billing.lastname),
+      email: billing.email || "",
+      phone: billing.phone || "",
+      userId: foundUser.id
+    });
+  }
+
+  return { foundUser, myCustomer, pricingUser };
+};
+
+// Next sequential order number (starting from 100001). Call inside a
+// transaction that holds ORDER_NUMBER_LOCK_KEY. Reads the highest number in
+// use rather than the newest row: checkouts awaiting payment have no number
+// yet, and deleted orders must not free theirs up.
+const allocateOrderNumber = async (transaction) => {
+  const [rows] = await Order.sequelize.query(
+    `SELECT MAX(CAST(order_number AS BIGINT)) AS last FROM "order" WHERE order_number ~ '^[0-9]+$'`,
+    { transaction }
+  );
+  const last = Number(rows[0]?.last);
+  return String(Number.isFinite(last) && last >= 100001 ? last + 1 : 100001);
+};
+
 const createOrder = async (data) => {
   const { userInfo, order } = data;
   const { billing, items, recipient, shipping, paymentIntent } = order || {};
@@ -849,52 +1013,7 @@ const createOrder = async (data) => {
     throw new AppError('Invalid payment confirmation.', 400);
   }
 
-  let foundUser;
-  let myCustomer;
-
-  if (userInfo) {
-    foundUser = await User.findOne({ where: { id: userInfo.id } });
-  }
-  if (!foundUser) {
-    foundUser = await User.findOne({ where: { email: billing.email } });
-    if (!foundUser) {
-      try {
-        foundUser = await User.create({
-          name: billing.firstname,
-          surname: billing.lastname,
-          password: "",
-          email: billing.email,
-          isActive: true,
-        });
-      } catch (err) {
-        // The webhook fallback and the browser can create the same guest at once.
-        if (err.name !== 'SequelizeUniqueConstraintError') throw err;
-        foundUser = await User.findOne({ where: { email: billing.email } });
-      }
-    }
-  }
-
-  // Account pricing (special prices, blanket discount, first-order code)
-  // only applies to a shopper who is actually logged in. A guest checkout
-  // that merely types a registered customer's email must not be priced as
-  // that customer.
-  const pricingUser = userInfo ? foundUser : null;
-
-  let checkCustomer = await Customer.findOne({ where: { userId: foundUser.id } });
-  if (!checkCustomer) {
-    checkCustomer = await Customer.findOne({ where: { email: billing.email } });
-  }
-
-  if (checkCustomer) {
-    myCustomer = checkCustomer;
-  } else {
-    myCustomer = await Customer.create({
-      name: fullName(billing.firstname, billing.lastname),
-      email: billing.email || "",
-      phone: billing.phone || "",
-      userId: foundUser.id
-    });
-  }
+  const { foundUser, myCustomer, pricingUser } = await resolveOrderOwner(userInfo, billing);
 
   // Server-side source of truth for item prices and discounts.
   const { subtotal, appliedDiscountCode, discountAmount } = await resolveOrderPricing({
@@ -913,7 +1032,9 @@ const createOrder = async (data) => {
 
   // Resolve everything that needs its own queries before opening the
   // transaction, so the transaction itself stays short.
-  const [carr] = await Carrier.findOrCreate({ where: { name: shipping?.carrier || "" } });
+  // The payment is already taken, so an unquoted carrier name is replaced, not refused.
+  const carrierName = await quotedCarrierName(items, null, shipping?.carrier, shippingPrice);
+  const [carr] = await Carrier.findOrCreate({ where: { name: carrierName } });
   const { totalWeight, totalDeci } = await resolvePalletTotalsFromOrderItems(items);
 
   const lineDrafts = [];
@@ -981,14 +1102,7 @@ const createOrder = async (data) => {
         userId: foundUser.id
       }, { transaction });
 
-      // Sequential order number, starting from 100001. Safe under
-      // concurrency because of the advisory lock taken above.
-      const lastOrder = await Order.findOne({ order: [["id", "DESC"]], transaction });
-      let nextOrderNumber = 100001;
-      if (lastOrder && lastOrder.orderNumber) {
-        const lastNumber = parseInt(lastOrder.orderNumber, 10);
-        if (!isNaN(lastNumber)) nextOrderNumber = lastNumber + 1;
-      }
+      const nextOrderNumber = await allocateOrderNumber(transaction);
 
       const created = await Order.create({
         name: recipient.name || "",
@@ -1015,13 +1129,14 @@ const createOrder = async (data) => {
         orderstatusId: 1,
         customerId: myCustomer.id,
         uniqueId: generateCustomUniqueId(),
-        orderNumber: nextOrderNumber.toString(),
+        orderNumber: nextOrderNumber,
       }, { transaction });
 
       await OrderItem.bulkCreate(
         lineDrafts.map((line) => ({ ...line, orderId: created.id })),
         { transaction }
       );
+      await takeStock(lineDrafts.map((line) => ({ variantId: line.variant_id, quantity: line.quantity })), transaction);
 
       if (appliedDiscountCode) {
         await DiscountCode.increment('timesUsed', { by: 1, where: { id: appliedDiscountCode.id }, transaction });
@@ -1108,6 +1223,9 @@ const createManualOrder = async (data, actorUserId) => {
   if (!Array.isArray(items) || items.length === 0) {
     throw new AppError('At least one item is required.', 400);
   }
+  if (items.some((item) => parseFloat(item.price) < 0)) {
+    throw new AppError('Item price cannot be negative.', 400);
+  }
 
   let myCustomer;
   let foundUser = null;
@@ -1165,12 +1283,7 @@ const createManualOrder = async (data, actorUserId) => {
     userId: foundUser?.id || null,
   });
 
-  const lastOrder = await Order.findOne({ order: [['id', 'DESC']] });
-  let nextOrderNumber = 100001;
-  if (lastOrder && lastOrder.orderNumber) {
-    const lastNumber = parseInt(lastOrder.orderNumber, 10);
-    if (!isNaN(lastNumber)) nextOrderNumber = lastNumber + 1;
-  }
+  const nextOrderNumber = await allocateOrderNumber();
 
   let itemsTotal = 0;
   const itemRows = [];
@@ -1228,7 +1341,7 @@ const createManualOrder = async (data, actorUserId) => {
     orderstatusId: 1,
     customerId: myCustomer.id,
     uniqueId: generateCustomUniqueId(),
-    orderNumber: nextOrderNumber.toString(),
+    orderNumber: nextOrderNumber,
     extra_informations: paymentNote ? { adminNote: paymentNote } : null,
     discountCodeId: appliedDiscountCode ? appliedDiscountCode.id : null,
     discountAmount: appliedDiscountCode ? discountAmount : null,
@@ -1247,6 +1360,7 @@ const createManualOrder = async (data, actorUserId) => {
   for (const row of itemRows) {
     orderItems.push(await OrderItem.create({ ...row, orderId: newOrder.id }));
   }
+  await takeStock(itemRows.filter((row) => row.variant_id).map((row) => ({ variantId: row.variant_id, quantity: row.quantity })));
 
   // confirmOrderPayment (the Stripe webhook) is the only other place an
   // Invoice gets created - manual orders never go through it, so a paid
@@ -1269,12 +1383,9 @@ const createManualOrder = async (data, actorUserId) => {
     newOrder.invoiceId = invoice.id;
     await newOrder.save();
 
-    // Create invoice line items from order items
-    // Calculate items subtotal (without shipping)
-    const itemsSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price), 0);
-
-    // Determine freight: free shipping over $1000 subtotal, otherwise use order's shippingCharges
-    const freightAmount = qualifiesForFreeShipping(itemsSubtotal) ? 0 : Number(newOrder.shippingCharges) || 0;
+    // The freight the admin entered is what the order total includes - the
+    // invoice must not restate it from a rule of its own.
+    const freightAmount = Number(newOrder.shippingCharges) || 0;
 
     for (const item of orderItems) {
       await InvoiceLineItems.create({
@@ -1321,6 +1432,54 @@ const createManualOrder = async (data, actorUserId) => {
   return newOrder;
 };
 
+// Marks an order created by POST /checkout/sessions and not yet paid. Such
+// rows are hidden from every listing by Order's default scope.
+const PENDING_PAYMENT = 'pending_payment';
+
+// Turns a paid checkout into a real order: owner, order number, and the
+// Billing/Shipment rows (kept on the order row until now, so abandoned
+// checkouts never show up in the shipments or customers lists).
+const finalizePendingCheckout = async (order, owner, checkout, transaction) => {
+  await Order.sequelize.query('SELECT pg_advisory_xact_lock(:key)', {
+    replacements: { key: ORDER_NUMBER_LOCK_KEY },
+    transaction,
+  });
+  const { billing, carrierId, totalDeci, totalWeight } = checkout;
+
+  const newBilling = await Billing.create({
+    name: fullName(billing.firstname, billing.lastname),
+    firstline: billing.firstline || "",
+    secondline: billing.secondline || "",
+    phone: billing.phone || "",
+    city: billing.city || "",
+    state: billing.state || "",
+    zip: billing.zip || "",
+    extra_informations: { email: billing.email || "" }
+  }, { transaction });
+
+  const newShipping = await Shipment.create({
+    name: order.name, address: order.address, firstline: order.firstline, secondline: order.secondline,
+    email: order.email, phone: order.phone, city: order.city, state: order.state, zip: order.zip,
+    totalDeci, totalWeight,
+    totalPrice: order.shippingCharges,
+    carrierId,
+    userId: owner.foundUser.id
+  }, { transaction });
+
+  order.orderNumber = await allocateOrderNumber(transaction);
+  order.userId = owner.foundUser.id;
+  order.customerId = owner.myCustomer.id;
+  order.billingId = newBilling.id;
+  order.shipmentId = newShipping.id;
+  order.closure = 'open';
+  order.extra_informations = null;
+
+  await DiscountCodeRedemption.update(
+    { userId: owner.foundUser.id },
+    { where: { orderId: order.id }, transaction }
+  );
+};
+
 // The one place an Order gets marked paid, and the one place a real
 // Transaction/Invoice row gets created. Called from the Stripe webhook
 // (payment_intent.succeeded) and from createOrder when Stripe reports the
@@ -1328,8 +1487,19 @@ const createManualOrder = async (data, actorUserId) => {
 // order row is locked for the duration, and everything is written in one
 // transaction so a failure can't leave a paid order without its invoice.
 const confirmOrderPayment = async (stripePaymentIntent) => {
+  // A checkout awaiting payment (see checkoutController) has no owner yet:
+  // guest accounts are only created for checkouts that were actually paid.
+  // Resolved before the transaction - it may create rows of its own.
+  const pending = await Order.unscoped().findOne({
+    where: { stripePaymentIntentId: stripePaymentIntent.id, closure: PENDING_PAYMENT },
+  });
+  const pendingCheckout = pending?.extra_informations?.checkout || null;
+  const owner = pendingCheckout
+    ? await resolveOrderOwner(pending.userId ? { id: pending.userId } : null, pendingCheckout.billing)
+    : null;
+
   const result = await Order.sequelize.transaction(async (transaction) => {
-    const order = await Order.findOne({
+    const order = await Order.unscoped().findOne({
       where: { stripePaymentIntentId: stripePaymentIntent.id },
       transaction,
       lock: transaction.LOCK.UPDATE,
@@ -1351,6 +1521,10 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
     }
 
     order.isPaid = true;
+
+    if (order.closure === PENDING_PAYMENT && owner && pendingCheckout) {
+      await finalizePendingCheckout(order, owner, pendingCheckout, transaction);
+    }
 
     await Transaction.create({
       payment_id: stripePaymentIntent.id,
@@ -1380,11 +1554,9 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
 
     const orderItems = await OrderItem.findAll({ where: { orderId: order.id }, transaction });
 
-    // Calculate items subtotal (without shipping)
-    const itemsSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price), 0);
-
-    // Determine freight: free shipping over $1000 subtotal, otherwise use order's shippingCharges
-    const freightAmount = qualifiesForFreeShipping(itemsSubtotal) ? 0 : Number(order.shippingCharges) || 0;
+    // What was actually charged for shipping (already 0 when it shipped
+    // free) - the invoice must never restate it from a rule of its own.
+    const freightAmount = Number(order.shippingCharges) || 0;
 
     await InvoiceLineItems.bulkCreate([
       ...orderItems.map((item) => ({
@@ -1446,6 +1618,12 @@ module.exports = {
     createManualOrder,
     confirmOrderPayment,
     createOrderFromDraft,
+    PENDING_PAYMENT,
+    resolvePalletTotalsFromOrderItems,
+    stockMoveForStatusChange,
+    stockMovesForItemEdit,
+    itemRefundAmount,
+    generateCustomUniqueId,
     getSingleOrder,
     updateOrder,
     updateOrderItems,
@@ -1459,5 +1637,6 @@ module.exports = {
     attachRefundTotals,
     normalizeGuestLookupEmail,
     buildGuestLookupWhere,
+    orderEmailTotals,
     lookupGuestOrders,
 }

@@ -26,6 +26,8 @@ const verifyPaymentForOrder = ({ paymentIntent, items, subtotal, fallbackShippin
     if (!paymentIntent || !ACCEPTED_STATUSES.has(paymentIntent.status)) {
         throw new AppError('Payment has not been completed.', 400)
     }
+    // Amounts are compared as US cents everywhere; 5000 in another currency is not $50.
+    if (paymentIntent.currency !== 'usd') throw new AppError('Payment currency is not supported.', 400)
 
     const metadata = paymentIntent.metadata || {}
     let shippingPrice

@@ -113,6 +113,12 @@ const Order = db.define(
     },
     {
         paranoid: true,
+        // Checkouts still awaiting payment (closure 'pending_payment', written by
+        // POST /checkout/sessions) are not orders yet: every ordinary query skips
+        // them. Code that works on them uses Order.unscoped().
+        defaultScope: {
+            where: { closure: { [Sequelize.Op.or]: { [Sequelize.Op.ne]: 'pending_payment', [Sequelize.Op.is]: null } } },
+        },
     }
 )
 

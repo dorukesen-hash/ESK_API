@@ -1,5 +1,5 @@
 const router = (module.exports = require('express').Router())
-const { getVariantsForFeatured, getFeaturedSources, getFeaturedProduct, saveFeaturedProducts, editFeaturedProducts, deleteFeaturedProducts } = require('../controller/featuredController')
+const { getVariantsForFeatured, getFeaturedSources, getFeaturedProduct, saveFeaturedProducts, deleteFeaturedProducts } = require('../controller/featuredController')
 const AppError = require('../utils/appError')
 
 

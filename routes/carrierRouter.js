@@ -1,23 +1,11 @@
 const router = (module.exports = require('express').Router())
-const { getCarriers, getCarrier, saveCarrier, editCarrier, deleteCarrier } = require('../controller/carrierController')
+const { getCarriers, saveCarrier, editCarrier, deleteCarrier } = require('../controller/carrierController')
 
 // Description
 // GET /api/carriers
 router.get('/', async (req, res, next) => {
 	try {
 		const data = await getCarriers()
-		res.status(200).send(data)
-	} catch (error) {
-		next(error)
-	}
-})
-
-// Get carriers
-// GET /api/carriers/:id
-router.get('/:id', async (req, res, next) => {
-	try {
-		const { id } = req.params
-		const data = await getCarrier(id)
 		res.status(200).send(data)
 	} catch (error) {
 		next(error)

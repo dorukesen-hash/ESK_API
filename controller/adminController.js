@@ -11,6 +11,7 @@ const {
 } = require("../db/models");
 const Description = require("../db/models/description");
 const { createAndWhere } = require("./scopes");
+const AppError = require("../utils/appError");
 const { logVariantFieldChanges, logVariantDelete } = require("./variantAuditController");
 
 //ADMIN -PRODUCTS - CATEGORIES TAB / GET ALL
@@ -384,7 +385,18 @@ const getVariantsForAdmin = async (data) => {
 const addVariantForAdmin = async (data) => {};
 
 const updateVariantForAdmin = async (data, userId) => {
-  const { id, ...fields } = data;
+  const { id, bulk, clear, ...fields } = data;
+
+  // One value going to many rows: never a SKU or title, and blanking a
+  // field has to be asked for with `clear`.
+  if (bulk) {
+    for (const [field, value] of Object.entries(fields)) {
+      if (field === 'sku' || field === 'title') throw new AppError(`${field} cannot be bulk edited.`, 400);
+      if (value !== '' && value != null) continue;
+      if (!clear) throw new AppError(`Empty value for ${field}. Send clear: true to blank it.`, 400);
+      fields[field] = null;
+    }
+  }
 
   const existing = await Variant.findByPk(id);
   await logVariantFieldChanges(id, userId, existing, fields);

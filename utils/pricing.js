@@ -8,37 +8,43 @@ const { assertValidItems } = require('./paymentVerification');
 // five_nine_units rate there. Fixed here since this becomes the source of
 // truth for stored order prices.
 const resolveTierPrice = (variant, quantity) => {
+    // A full pallet's worth (units_per_pallet) or more is billed at the
+    // pallet price per unit - automatically, no "order by pallet" switch.
+    const unitsPerPallet = Number(variant.units_per_pallet);
+    if (Number(variant.pallet_pricing) > 0 && unitsPerPallet > 0 && quantity >= unitsPerPallet) {
+        return variant.pallet_pricing;
+    }
     if (quantity >= 10) return variant.ten_plus_units;
     if (quantity >= 5) return variant.five_nine_units;
     return variant.one_four_units;
 };
 
-// Per-customer pricing, in priority order:
-//   1. A SpecialPrices row for this (user, variant) - a flat override price,
-//      quantity-independent, set by an admin for this specific customer.
-//   2. Otherwise the normal quantity-tiered price, with the user's blanket
-//      discountPercent (if any) applied on top - unless skipUserDiscount is
-//      passed (used to compute the "no blanket discount" comparison subtotal
-//      for discount codes; see resolveOrderPricing).
-//   3. Guests / users with neither just get the plain tiered price.
+// Per-customer pricing: the customer pays whichever is cheaper of
+//   1. the quantity-tiered price (1-4 / 5-9 / 10+ / full pallet), with the
+//      user's blanket discountPercent (if any) applied - unless
+//      skipUserDiscount is passed (used to compute the "no blanket discount"
+//      comparison subtotal for discount codes; see resolveOrderPricing), and
+//   2. a SpecialPrices row for this (user, variant) - a flat price set by an
+//      admin for this specific customer.
+// Guests / users with neither just get the plain tiered price.
 const resolveVariantPrice = async (variant, quantity, user, opts = {}) => {
+    const tierPrice = resolveTierPrice(variant, quantity);
+    let price = tierPrice == null ? null : parseFloat(tierPrice);
+
+    if (price != null && !opts.skipUserDiscount) {
+        const pct = user?.discountPercent != null ? parseFloat(user.discountPercent) : 0;
+        if (pct > 0) {
+            price = price * (1 - pct / 100);
+        }
+    }
+
     if (user) {
         const override = await SpecialPrices.findOne({
             where: { userId: user.id, variantId: variant.id },
         });
         if (override && override.price != null) {
-            return parseFloat(override.price);
-        }
-    }
-
-    const tierPrice = resolveTierPrice(variant, quantity);
-    if (tierPrice == null) return tierPrice;
-    let price = parseFloat(tierPrice);
-
-    if (!opts.skipUserDiscount) {
-        const pct = user?.discountPercent != null ? parseFloat(user.discountPercent) : 0;
-        if (pct > 0) {
-            price = price * (1 - pct / 100);
+            const special = parseFloat(override.price);
+            return price == null ? special : Math.min(price, special);
         }
     }
 
@@ -63,6 +69,16 @@ const getPricingOverrideInfo = async (variant, user) => {
     };
 };
 
+const SHOP_TIME_ZONE = 'America/Chicago';
+
+// validUntil holds midnight UTC of the last day chosen; the code must keep
+// working until that calendar day is over where the shop is.
+const isPastLastDay = (validUntil, now = new Date()) => {
+    const lastDay = new Date(validUntil).toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: SHOP_TIME_ZONE }).format(now); // YYYY-MM-DD
+    return today > lastDay;
+};
+
 // Validates a discount code against the given (pre-discount) items subtotal
 // and customer. Throws AppError with a customer-facing message on any
 // failure - callers decide whether that's fatal (a code the customer typed
@@ -81,7 +97,7 @@ const validateDiscountCode = async (rawCode, { subtotal, user, models }) => {
     if (row.validFrom && now < new Date(row.validFrom)) {
         throw new AppError('This discount code is not yet valid.', 400);
     }
-    if (row.validUntil && now > new Date(row.validUntil)) {
+    if (row.validUntil && isPastLastDay(row.validUntil, now)) {
         throw new AppError('This discount code has expired.', 400);
     }
     if (row.minOrderAmount != null && subtotal < parseFloat(row.minOrderAmount)) {
@@ -115,6 +131,38 @@ const computeDiscountAmount = (discountCodeRow, subtotal) => {
     return Math.max(0, Math.min(amount, subtotal));
 };
 
+const minOrderQuantity = (variant) => {
+    const min = Math.floor(Number(variant.min_order_quantity_unit));
+    return Number.isFinite(min) && min > 1 ? min : 1;
+};
+
+const statusOf = (variant) => String(variant.status || '').trim().toLowerCase();
+
+// Units that can still be sold, or null when there is no limit: the item's
+// stock is not tracked (stock_quantity empty) or it is on back order.
+const stockLeft = (variant) => {
+    if (variant.stock_quantity == null || statusOf(variant) === 'back order') return null;
+    return Math.max(0, Number(variant.stock_quantity) || 0);
+};
+
+// "Back Order" items can still be ordered; "Not Available" and sold-out ones cannot.
+const isAvailable = (variant) => statusOf(variant) !== 'not available' && stockLeft(variant) !== 0;
+
+// Checked before a payment is started (never after: a paid cart must still
+// become an order). `lines` come from resolveOrderPricing.
+const assertPurchasable = (lines) => {
+    for (const line of lines) {
+        const name = line.sku || `Item ${line.variantId}`;
+        if (!line.available) throw new AppError(`${name} is not available at the moment. Please remove it from your cart.`, 400);
+        if (line.quantity < line.minQuantity) {
+            throw new AppError(`${name} has a minimum order quantity of ${line.minQuantity}.`, 400);
+        }
+        if (line.stock != null && line.quantity > line.stock) {
+            throw new AppError(`Only ${line.stock} of ${name} left in stock.`, 400);
+        }
+    }
+};
+
 // Single source of truth for "what does this cart's items subtotal cost,
 // after whichever discount actually wins" - shared by create-payment-intent
 // (to compute the Stripe charge) and createOrder (to compute and persist the
@@ -126,7 +174,10 @@ const computeDiscountAmount = (discountCodeRow, subtotal) => {
 // automatically for logged-in users (the migrated "first order 10% off"),
 // but silently skipped if the customer doesn't actually qualify - only an
 // explicitly-typed code's validation failure is surfaced as an error.
-const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
+//
+// A line whose price is blank or zero is refused - it used to be sold for $0.
+// Only the cart quote passes unpricedAsUnavailable, to show it as unavailable.
+const resolveOrderPricing = async ({ items, user, discountCode, models, unpricedAsUnavailable = false }) => {
     assertValidItems(items);
     const { Variant } = models;
 
@@ -140,9 +191,18 @@ const resolveOrderPricing = async ({ items, user, discountCode, models }) => {
         }
         const withPct = await resolveVariantPrice(variant, item.quantity, user);
         const noPct = await resolveVariantPrice(variant, item.quantity, user, { skipUserDiscount: true });
-        subtotalWithUserPct += (withPct || 0) * item.quantity;
-        subtotalNoPct += (noPct || 0) * item.quantity;
-        lines.push({ variantId: variant.id, quantity: Number(item.quantity), unitPrice: withPct || 0, lineTotal: (withPct || 0) * item.quantity });
+        const priced = withPct > 0 && noPct > 0;
+        if (!priced && !unpricedAsUnavailable) {
+            throw new AppError(`${variant.sku || `Item ${variant.id}`} has no price and cannot be ordered. Please remove it from your cart.`, 400);
+        }
+        const unitPrice = priced ? withPct : 0;
+        subtotalWithUserPct += unitPrice * item.quantity;
+        subtotalNoPct += (priced ? noPct : 0) * item.quantity;
+        lines.push({
+            variantId: variant.id, quantity: Number(item.quantity), unitPrice, lineTotal: unitPrice * item.quantity,
+            sku: variant.sku, minQuantity: minOrderQuantity(variant), available: priced && isAvailable(variant),
+            stock: stockLeft(variant),
+        });
     }
 
     const explicitCode = Boolean(discountCode);
@@ -195,6 +255,8 @@ module.exports = {
     resolveTierPrice,
     getPricingOverrideInfo,
     validateDiscountCode,
+    isPastLastDay,
     computeDiscountAmount,
     resolveOrderPricing,
+    assertPurchasable,
 };
