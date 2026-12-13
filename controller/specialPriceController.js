@@ -17,6 +17,7 @@ const upsertSpecialPrice = async ({ userId, variantId, price, actorUserId }) => 
     if (price === undefined || price === null || isNaN(parseFloat(price))) {
         throw new AppError('A valid price is required.', 400);
     }
+    if (!(parseFloat(price) > 0)) throw new AppError('Price must be greater than zero.', 400);
 
     const existing = await SpecialPrices.findOne({ where: { userId, variantId } });
     if (existing) {

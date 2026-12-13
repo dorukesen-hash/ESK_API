@@ -1,9 +1,12 @@
 const router = (module.exports = require('express').Router())
 const AppError = require('../utils/appError')
 const { generateInvoicePDF, generatePackingSlipPDF } = require('../controller/invoiceController');
+const requireAuth = require('../middleware/requireAuth')
+const requireOrderAccess = require('../middleware/requireOrderAccess')
+const { pdfLimiter } = require('../middleware/rateLimiters')
 
 // Generate invoice PDF and send to frontend
-router.get('/pdf/:orderId', async (req, res, next) => {
+router.get('/pdf/:orderId', pdfLimiter, requireAuth, requireOrderAccess, async (req, res, next) => {
 	try {
 		const orderId = req.params.orderId;
 		res.contentType('application/pdf')
@@ -20,7 +23,7 @@ router.get('/pdf/:orderId', async (req, res, next) => {
 });
 
 // Generate packing slip PDF (no prices - a pick/ship document, not a receipt)
-router.get('/packing-slip/:orderId', async (req, res, next) => {
+router.get('/packing-slip/:orderId', pdfLimiter, requireAuth, requireOrderAccess, async (req, res, next) => {
 	try {
 		const orderId = req.params.orderId;
 		res.contentType('application/pdf')

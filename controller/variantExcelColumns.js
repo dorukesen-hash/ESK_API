@@ -38,6 +38,7 @@ const VARIANT_EXCEL_COLUMNS = [
   { field: "pack_height", header: "pack_height", type: "number", decimal: true },
   { field: "quantity_case", header: "Quantity / Case", type: "number" },
   { field: "units_per_pallet", header: "Units per Pallet", type: "number" },
+  { field: "stock_quantity", header: "Stock Quantity", type: "number" },
   { field: "pallet_width", header: "pallet_width", type: "number", decimal: true },
   { field: "pallet_length", header: "pallet_length", type: "number", decimal: true },
   { field: "pallet_height", header: "pallet_height", type: "number", decimal: true },

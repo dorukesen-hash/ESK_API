@@ -30,8 +30,10 @@ passport.use(
                     const existingByEmail = await User.findOne({ where: { email } });
 
                     if (existingByEmail) {
+                        if (existingByEmail.isActive === false) return done(null, false);
                         console.log("linking Google id to existing email account");
-                        await existingByEmail.update({ googleId: profile.id });
+                        // Google has verified this address for us.
+                        await existingByEmail.update({ googleId: profile.id, emailVerifiedAt: existingByEmail.emailVerifiedAt || new Date() });
                         user = existingByEmail;
                     } else {
                         console.log("new user created");
@@ -42,12 +44,15 @@ passport.use(
                             avatar: profile.photos[0].value,
                             isAuthenticated: true,
                             isActive: true,
+                            emailVerifiedAt: new Date(),
                             password: "",
                             surname: ''
                         });
                         await ensureCustomerForUser(user);
                     }
                 } else {
+                    // A deactivated account cannot sign in through Google either.
+                    if (user.isActive === false) return done(null, false);
                     console.log("user found");
                 }
 

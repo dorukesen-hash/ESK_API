@@ -36,6 +36,9 @@ const Claim = require('./claim')
 const VariantAuditLog = require('./variantAuditLog')
 const DiscountCode = require('./discountCode')
 const DiscountCodeRedemption = require('./discountCodeRedemption')
+const ShippingQuote = require('./shippingQuote')
+const CheckoutDraft = require('./checkoutDraft')
+const ShipFromAddress = require('./shipFromAddress')
 const PricingAuditLog = require('./pricingAuditLog')
 const OrderAuditLog = require('./orderAuditLog')
 const OrderItemRefund = require('./orderItemRefund')
@@ -318,5 +321,8 @@ module.exports = {
 		OrderItemRefund,
 		InvoiceLineItems,
 		CatalogNode,
-		CatalogNodeImages
+		CatalogNodeImages,
+		ShippingQuote,
+		CheckoutDraft,
+		ShipFromAddress
 	};

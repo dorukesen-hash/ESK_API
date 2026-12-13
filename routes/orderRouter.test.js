@@ -18,7 +18,7 @@ test('app trusts exactly one proxy hop (Railway), so the rate limiter buckets by
   try {
     async function lookupAs(forwardedFor) {
       const res = await fetch(
-        `http://127.0.0.1:${port}/api/orders/lookup?email=trust-proxy-test@example.com`,
+        `http://127.0.0.1:${port}/api/orders/lookup?email=trust-proxy-test@example.com&orderNumber=1`,
         { headers: { 'X-Forwarded-For': forwardedFor } }
       )
       return res.status

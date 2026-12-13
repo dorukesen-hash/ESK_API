@@ -18,6 +18,12 @@ const Variant = db.define("variant", {
     type: Sequelize.JSONB,
     allowNull: true,
   },
+  // Units on hand. Empty = stock is not tracked for this item (it can always
+  // be ordered). Reserved when a checkout starts, returned if it is abandoned.
+  stock_quantity: {
+    type: Sequelize.INTEGER,
+    allowNull: true,
+  },
   one_four_units: {
     type: Sequelize.INTEGER,
     allowNull: true,

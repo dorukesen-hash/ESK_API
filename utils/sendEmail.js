@@ -17,12 +17,18 @@ const sendEmail = async (options) => {
         __dirname,
         './emailTemplates/claimReceived.html'
     )
+    const verifyEmailPath = path.join(
+        __dirname,
+        './emailTemplates/verifyEmailTemplate.html'
+    )
     let filePath
     const findPath = () => {
         if (options.subject === 'ESK Packaging - Order Success') {
             filePath = orderSuccess
         } else if (options.subject === 'Reset Password') {
             filePath = resetPasswordPath
+        } else if (options.subject === 'Verify your email') {
+            filePath = verifyEmailPath
         } else if (options.subject === 'New Customer Claim Received' || options.subject === 'ESK Packaging - Claim Received') {
             filePath = claimReceivedPath
         }
@@ -56,6 +62,7 @@ const sendEmail = async (options) => {
     const mailOptions = {
         from: process.env.SMPT_MAIL,
         to: options.email,
+        bcc: options.bcc,
         subject: options.subject,
         text: options.message,
         html: htmlToSend,

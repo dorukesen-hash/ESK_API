@@ -40,7 +40,7 @@ const getShipments = async (data) => {
   }
 
    const result = await Shipment.findAndCountAll({
-    limitx,
+    limit: limitx,
     offset,
     order,
     where: createAndWhere(whereConditions),
