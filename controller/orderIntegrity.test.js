@@ -1,0 +1,113 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+// Module-level helpers are destructured at require time, so they are replaced
+// in the require cache before orderController is loaded. Nothing here talks
+// to a database, Stripe or a mail server.
+const stubModule = (path, exports) => {
+    const file = require.resolve(path)
+    require.cache[file] = { id: file, filename: file, loaded: true, exports }
+}
+const sent = []
+const auditLog = []
+const stockMoves = []
+stubModule('../utils/sendEmail', async (options) => { sent.push(options) })
+stubModule('./orderAuditController', { logOrderChange: async (entry) => { auditLog.push(entry) }, getOrderAuditLog: async () => [] })
+stubModule('../utils/stock', {
+    reserveStock: async () => {},
+    releaseStock: async () => {},
+    takeStock: async (lines, transaction) => { stockMoves.push({ lines, transaction }) },
+})
+
+const db = require('../db')
+const models = require('../db/models')
+const { Order, User, Customer, Shipment, DiscountCodeRedemption, Transaction, Invoice, OrderItem, InvoiceLineItems } = models
+const Billing = require('../db/models/billing')
+const { resolveOrderOwner, confirmOrderPayment } = require('./orderController')
+
+const fakeTransaction = { LOCK: { UPDATE: 'UPDATE' } }
+
+const registered = { id: 7, email: 'reg@example.com', password: 'hash' }
+const billing = { firstname: 'Jane', lastname: 'Doe', email: 'reg@example.com', phone: '555', firstline: '1 Main', city: 'Dallas', state: 'TX', zip: '75243' }
+
+// Customer rows held in memory; findOne matches every key of `where` exactly.
+const stubPeople = () => {
+    const customers = [{ id: 70, userId: 7, email: 'reg@example.com' }]
+    const created = { users: [], customers: [] }
+    User.findOne = async ({ where }) => (where.id === registered.id || where.email === registered.email ? registered : null)
+    User.findByPk = async (id) => (id === registered.id ? registered : null)
+    User.create = async (row) => { created.users.push(row); return { id: 99, ...row } }
+    Customer.findOne = async ({ where }) => customers.find((c) => Object.entries(where).every(([k, v]) => c[k] === v)) || null
+    Customer.create = async (row) => {
+        const customer = { id: 100 + created.customers.length, userId: null, ...row }
+        created.customers.push(customer)
+        customers.push(customer)
+        return customer
+    }
+    return created
+}
+
+test.before(async () => { await db.didSync })
+
+test('guest checkout with a registered email is not linked to that account', async () => {
+    const created = stubPeople()
+    const owner = await resolveOrderOwner(null, billing)
+    assert.equal(owner.foundUser, null)
+    assert.equal(owner.myCustomer.userId, null)
+    assert.equal(owner.myCustomer.email, 'reg@example.com')
+    assert.equal(created.users.length, 0, 'a guest checkout creates no account')
+})
+
+test('logged-in checkout is linked to the logged-in user', async () => {
+    stubPeople()
+    const owner = await resolveOrderOwner({ id: 7 }, { ...billing, email: 'other@example.com' })
+    assert.equal(owner.foundUser.id, 7)
+    assert.equal(owner.myCustomer.id, 70)
+})
+
+// A pending checkout row as POST /checkout/sessions writes it.
+const pendingOrder = (overrides = {}) => ({
+    id: 5, userId: null, customerId: null, price: '120.00', shippingCharges: '20.00', email: 'reg@example.com',
+    closure: 'pending_payment', isPaid: false, stripePaymentIntentId: 'pi_1', orderstatusId: 1,
+    extra_informations: { checkout: { billing, carrierId: 1, totalDeci: 0, totalWeight: 0 } },
+    saved: 0,
+    async save() { this.saved += 1 },
+    ...overrides,
+})
+
+const stubCheckoutRows = (order) => {
+    Order.unscoped = () => ({
+        findOne: async ({ where }) => (where.closure && where.closure !== order.closure ? null : order),
+    })
+    db.transaction = async (fn) => fn(fakeTransaction)
+    db.query = async (sql) => (/MAX/.test(sql) ? [[{ last: '100010' }]] : [[]])
+    Billing.create = async (row) => ({ id: 11, ...row })
+    Billing.findByPk = async () => ({ id: 11, name: 'Jane Doe' })
+    Shipment.create = async (row) => ({ id: 12, ...row })
+    DiscountCodeRedemption.update = async () => [0]
+    Transaction.create = async (row) => row
+    Invoice.create = async (row) => ({ id: 13, ...row })
+    OrderItem.findAll = async () => []
+    InvoiceLineItems.bulkCreate = async () => []
+}
+
+test('confirmOrderPayment writes a guest order with userId null, even when the email has an account', async () => {
+    stubPeople()
+    const order = pendingOrder()
+    stubCheckoutRows(order)
+    const status = await confirmOrderPayment({ id: 'pi_1', amount: 12000, currency: 'usd', status: 'succeeded' })
+    assert.equal(status, 'paid')
+    assert.equal(order.isPaid, true)
+    assert.equal(order.userId, null)
+    assert.equal(order.email, 'reg@example.com')
+    assert.notEqual(order.customerId, 70, 'not the registered user\'s customer row either')
+})
+
+test('confirmOrderPayment links a logged-in checkout to its user', async () => {
+    stubPeople()
+    const order = pendingOrder({ userId: 7 })
+    stubCheckoutRows(order)
+    assert.equal(await confirmOrderPayment({ id: 'pi_1', amount: 12000 }), 'paid')
+    assert.equal(order.userId, 7)
+    assert.equal(order.customerId, 70)
+})

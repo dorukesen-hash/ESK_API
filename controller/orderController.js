@@ -917,53 +917,26 @@ const fullName = (first, last) => [first, last].filter(Boolean).join(' ').trim()
 // checkouts for the length of the creating transaction.
 const ORDER_NUMBER_LOCK_KEY = 7310001;
 
-// Who an order belongs to: the logged-in shopper, else the account that
-// already uses the billing email, else a new password-less guest account.
-// Also returns that owner's Customer row (created on first order).
+// Who an order belongs to: the logged-in shopper (and their Customer row),
+// else nobody - a guest order keeps userId null and only its email, and is
+// found through the guest order lookup. Typing a registered customer's email
+// at guest checkout must never put the order into that customer's account.
 const resolveOrderOwner = async (userInfo, billing) => {
-  let foundUser;
-  if (userInfo) {
-    foundUser = await User.findOne({ where: { id: userInfo.id } });
-  }
-  if (!foundUser) {
-    foundUser = await User.findOne({ where: { email: billing.email } });
-    if (!foundUser) {
-      try {
-        foundUser = await User.create({
-          name: billing.firstname,
-          surname: billing.lastname,
-          password: "",
-          email: billing.email,
-          isActive: true,
-        });
-      } catch (err) {
-        // Two requests for the same new guest can arrive at once.
-        if (err.name !== 'SequelizeUniqueConstraintError') throw err;
-        foundUser = await User.findOne({ where: { email: billing.email } });
-      }
-    }
+  const foundUser = userInfo ? await User.findOne({ where: { id: userInfo.id } }) : null;
+  if (foundUser) {
+    return { foundUser, myCustomer: await ensureCustomerForUser(foundUser) };
   }
 
-  // Account pricing (special prices, blanket discount, first-order code)
-  // only applies to a shopper who is actually logged in. A guest checkout
-  // that merely types a registered customer's email must not be priced as
-  // that customer.
-  const pricingUser = userInfo ? foundUser : null;
-
-  let myCustomer = await Customer.findOne({ where: { userId: foundUser.id } });
-  if (!myCustomer) {
-    myCustomer = await Customer.findOne({ where: { email: billing.email } });
-  }
+  // Guest: a Customer row tied to no account, reused per email.
+  let myCustomer = await Customer.findOne({ where: { email: billing.email, userId: null } });
   if (!myCustomer) {
     myCustomer = await Customer.create({
       name: fullName(billing.firstname, billing.lastname),
       email: billing.email || "",
       phone: billing.phone || "",
-      userId: foundUser.id
     });
   }
-
-  return { foundUser, myCustomer, pricingUser };
+  return { foundUser: null, myCustomer };
 };
 
 // Next sequential order number (starting from 100001). Call inside a
@@ -1225,11 +1198,11 @@ const finalizePendingCheckout = async (order, owner, checkout, transaction) => {
     totalDeci, totalWeight,
     totalPrice: order.shippingCharges,
     carrierId,
-    userId: owner.foundUser.id
+    userId: owner.foundUser?.id ?? null
   }, { transaction });
 
   order.orderNumber = await allocateOrderNumber(transaction);
-  order.userId = owner.foundUser.id;
+  order.userId = owner.foundUser?.id ?? null;
   order.customerId = owner.myCustomer.id;
   order.billingId = newBilling.id;
   order.shipmentId = newShipping.id;
@@ -1237,7 +1210,7 @@ const finalizePendingCheckout = async (order, owner, checkout, transaction) => {
   order.extra_informations = null;
 
   await DiscountCodeRedemption.update(
-    { userId: owner.foundUser.id },
+    { userId: owner.foundUser?.id ?? null },
     { where: { orderId: order.id }, transaction }
   );
 };
@@ -1378,6 +1351,7 @@ module.exports = {
     getOrders,
     createManualOrder,
     confirmOrderPayment,
+    resolveOrderOwner,
     PENDING_PAYMENT,
     resolvePalletTotalsFromOrderItems,
     stockMoveForStatusChange,
