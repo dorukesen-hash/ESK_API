@@ -24,7 +24,8 @@ const AppError = require('../utils/appError');
 const requireAuth = require('../middleware/requireAuth')
 const requireAdmin = require('../middleware/requireAdmin')
 const multer = require('multer')
-const upload = multer({storage: multer.memoryStorage()})
+// Variant Excel imports only; images have their own 10 MB, image-only rule in imageRouter.
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } })
 
 // Every route below is admin-only: verified access token (requireAuth) + isAdmin === "admin" (requireAdmin)
 router.use(requireAuth)

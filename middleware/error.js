@@ -30,6 +30,11 @@ const sendErrorProduction = (error, res) => {
 
 const globalErrorHandler = (error, req, res, next) => {
     console.log(error)
+    // Upload rejected by multer (size, field count...): the client's fault, not a 500.
+    if (error.name === 'MulterError') {
+        error.statusCode = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400
+        error.isOperational = true
+    }
     // statusCode means the code of the status of the request and status is the actual status of the request(coming from the Error class)
     error.statusCode = error.statusCode || 500
     error.status = error.status || 'error'
