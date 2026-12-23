@@ -1,4 +1,5 @@
 const test = require('node:test')
+const dbTest = require('../utils/dbTest')
 const assert = require('node:assert/strict')
 
 // This app is deployed behind Railway's edge proxy (NEXT_PUBLIC_API_URL
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict')
 // collectively (20 requests total, from anyone) instead of per client.
 // Trusting exactly one proxy hop makes Express read the real client
 // address from X-Forwarded-For instead.
-test('app trusts exactly one proxy hop (Railway), so the rate limiter buckets by the real client, not the shared proxy address', async () => {
+dbTest('app trusts exactly one proxy hop (Railway), so the rate limiter buckets by the real client, not the shared proxy address', async () => {
   const app = require('../app')
   const server = app.listen(0)
   const { port } = server.address()
@@ -36,3 +37,5 @@ test('app trusts exactly one proxy hop (Railway), so the rate limiter buckets by
     server.close()
   }
 })
+
+test.after(() => require('../db').close())

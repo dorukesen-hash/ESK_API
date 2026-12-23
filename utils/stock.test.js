@@ -1,4 +1,5 @@
 const test = require('node:test')
+const dbTest = require('./dbTest')
 const assert = require('node:assert/strict')
 const db = require('../db')
 const { Variant } = require('../db/models')
@@ -18,7 +19,7 @@ const withVariant = async (status, run) => {
 }
 
 for (const status of ['Available', 'Back Order']) {
-    test(`${status}: releasing puts back exactly what reserving or taking took out`, async () => {
+    dbTest(`${status}: releasing puts back exactly what reserving or taking took out`, async () => {
         await withVariant(status, async (lines, stock, transaction) => {
             await reserveStock(lines, transaction)
             assert.equal(await stock(), 7)

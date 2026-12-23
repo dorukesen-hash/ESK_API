@@ -40,9 +40,9 @@ bash scripts/test-offline.sh routes/servicesRouter.test.js  # one file
 
 `scripts/test-offline.sh` replaces every host, URL, key and secret with an
 unreachable fake before the tests start (dotenv never overrides a variable
-that is already set). The tests that need a database (`utils/stock.test.js`,
-`utils/shippingQuotes.test.js`, `routes/orderRouter.test.js`) fail offline
-with `ECONNREFUSED`; that is expected.
+that is already set). Tests that need a database are written with
+`utils/dbTest.js`: they run only with `NODE_ENV=test` and a reachable
+database (CI), and are reported as skipped offline.
 
 CI (`.github/workflows/ci.yml`) runs the whole suite, database tests
 included, against an empty Postgres service container on every pull request

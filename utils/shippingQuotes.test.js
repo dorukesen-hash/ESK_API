@@ -1,11 +1,12 @@
 const test = require('node:test')
+const dbTest = require('./dbTest')
 const assert = require('node:assert/strict')
 const db = require('../db')
 const { ShippingQuote } = require('../db/models')
 const { quoteKey, recordQuotes, isQuotedPrice, quotedCarrierName } = require('./shippingQuotes')
 
 // Runs against the local database; the quote rows it writes are removed again.
-test('a carrier name counts only when a live quote for this cart named it', async () => {
+dbTest('a carrier name counts only when a live quote for this cart named it', async () => {
     await db.didSync
     const items = [{ variantId: 999001, quantity: 2 }]
     await recordQuotes(items, '75243', [{ carrierName: 'Test Freight', priceTotal: 42.5 }])
