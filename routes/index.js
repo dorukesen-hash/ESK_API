@@ -20,9 +20,7 @@ const orderStatusRouter = require('./orderStatusRouter');
 const userRouter = require('./userRouter');
 const variantRouter = require('./variantRouter');
 const imageRouter = require('./imageRouter');
-const cartRouter = require('./cartRouter');
 const servicesRouter = require('./servicesRouter');
-const stripeRouter = require('./stripeRouter')
 const shippingProfile = require('./shippingProfile')
 const featuredRouter = require('./featuredRouter')
 const searchRouter = require('./searchRouter')
@@ -36,7 +34,6 @@ api.use('/admin', adminRouter)
 // B
 // C
 api.use('/carriers', requireAdminForWrites, carrierRouter)
-api.use('/cart', cartRouter)
 api.use('/checkout', checkoutRouter)
 api.use('/category', requireAdminForWrites, categoryRouter)
 api.use('/catalog-node', catalogNodeRouter)
@@ -59,7 +56,6 @@ api.use('/orderstatuses', requireAdminForWrites, orderStatusRouter)
 // S
 api.use('/search', searchRouter)
 api.use('/shippingprofiles',shippingProfile)
-api.use('/stripe',stripeRouter)
 
 api.use('/services', servicesRouter)
 // U

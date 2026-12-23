@@ -1,17 +1,15 @@
 const models = require('../db/models')
-const { CheckoutDraft, Order, OrderItem, Customer, Shipment, ShipmentStatus, OrderStatus, User, Cart, Invoice, Transaction, Variant, VariantImages, Image, Carrier, DiscountCode, DiscountCodeRedemption, OrderItemRefund, InvoiceLineItems } = models
+const { Order, OrderItem, Customer, Shipment, ShipmentStatus, OrderStatus, User, Invoice, Transaction, Variant, VariantImages, Image, Carrier, DiscountCode, DiscountCodeRedemption, OrderItemRefund, InvoiceLineItems } = models
 const { Op, fn, col, where: whereFn } = require('sequelize')
 const { createAndWhere } = require('./scopes');
 const Billing = require('../db/models/billing');
 const sendEmail = require('../utils/sendEmail');
 const AppError = require('../utils/appError');
-const { resolveVariantPrice, resolveOrderPricing, validateDiscountCode, computeDiscountAmount } = require('../utils/pricing');
+const { validateDiscountCode, computeDiscountAmount } = require('../utils/pricing');
 const { logOrderChange } = require('./orderAuditController');
 const { ensureCustomerForUser } = require('./customerController');
 const { calculatePalletPacking } = require('../utils/palletPacking');
-const { assertValidItems, verifyPaymentForOrder } = require('../utils/paymentVerification');
 const { takeStock, releaseStock } = require('../utils/stock');
-const { quotedCarrierName } = require('../utils/shippingQuotes');
 const Stripe = require('stripe');
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 const XLSX = require('xlsx');
@@ -919,12 +917,6 @@ const fullName = (first, last) => [first, last].filter(Boolean).join(' ').trim()
 // checkouts for the length of the creating transaction.
 const ORDER_NUMBER_LOCK_KEY = 7310001;
 
-const orderResponse = (order) => ({
-  id: order.id,
-  orderNumber: order.orderNumber,
-  message: 'Order created successfully!',
-});
-
 // Who an order belongs to: the logged-in shopper, else the account that
 // already uses the billing email, else a new password-less guest account.
 // Also returns that owner's Customer row (created on first order).
@@ -985,236 +977,6 @@ const allocateOrderNumber = async (transaction) => {
   );
   const last = Number(rows[0]?.last);
   return String(Number.isFinite(last) && last >= 100001 ? last + 1 : 100001);
-};
-
-const createOrder = async (data) => {
-  const { userInfo, order } = data;
-  const { billing, items, recipient, shipping, paymentIntent } = order || {};
-
-  if (!paymentIntent?.id) {
-    throw new AppError('Missing payment confirmation.', 400);
-  }
-  if (!billing || !recipient) {
-    throw new AppError('Missing billing or shipping details.', 400);
-  }
-  assertValidItems(items);
-
-  // Retried submit (the browser lost our first response, or the shopper
-  // pressed "Place Order" again): the payment already has its order.
-  const existing = await Order.findOne({ where: { stripePaymentIntentId: paymentIntent.id } });
-  if (existing) return orderResponse(existing);
-
-  // Never trust the id/amount pair the browser sends - ask Stripe what was
-  // actually paid.
-  let stripeIntent;
-  try {
-    stripeIntent = await stripe.paymentIntents.retrieve(paymentIntent.id);
-  } catch (err) {
-    throw new AppError('Invalid payment confirmation.', 400);
-  }
-
-  const { foundUser, myCustomer, pricingUser } = await resolveOrderOwner(userInfo, billing);
-
-  // Server-side source of truth for item prices and discounts.
-  const { subtotal, appliedDiscountCode, discountAmount } = await resolveOrderPricing({
-    items,
-    user: pricingUser,
-    discountCode: order.discountCode,
-    models,
-  });
-
-  const { amount, shippingPrice, isPaid: paymentSucceeded } = verifyPaymentForOrder({
-    paymentIntent: stripeIntent,
-    items,
-    subtotal,
-    fallbackShippingPrice: shipping?.price,
-  });
-
-  // Resolve everything that needs its own queries before opening the
-  // transaction, so the transaction itself stays short.
-  // The payment is already taken, so an unquoted carrier name is replaced, not refused.
-  const carrierName = await quotedCarrierName(items, null, shipping?.carrier, shippingPrice);
-  const [carr] = await Carrier.findOrCreate({ where: { name: carrierName } });
-  const { totalWeight, totalDeci } = await resolvePalletTotalsFromOrderItems(items);
-
-  const lineDrafts = [];
-  const priceMismatches = [];
-  for (const element of items) {
-    const variantId = element.id ?? element.variantId;
-    const variant = await Variant.findOne({ where: { id: variantId }, include: [{ model: VariantImages, include: [{ model: Image }] }] });
-    if (!variant) throw new AppError(`Variant ${variantId} not found.`, 400);
-    const imageUrl = variant.variant_images && variant.variant_images.length > 0 ? variant.variant_images[0]?.url : null;
-
-    // Server-side source of truth - never trust the price the FE sent.
-    const resolvedUnitPrice = await resolveVariantPrice(variant, element.quantity, pricingUser);
-    const resolvedTotal = resolvedUnitPrice != null ? resolvedUnitPrice * element.quantity : null;
-    if (resolvedTotal == null) throw new AppError(`Variant ${variantId} has no price.`, 400);
-
-    if (element.price != null && Number(resolvedTotal).toFixed(2) !== Number(element.price).toFixed(2)) {
-      priceMismatches.push({ variantId: variant.id, clientPrice: element.price, serverPrice: resolvedTotal });
-    }
-
-    lineDrafts.push({
-      title: variant.title,
-      code: variant.sku,
-      price: resolvedTotal,
-      quantity: element.quantity,
-      imgurl: imageUrl,
-      variant_id: variant.id,
-    });
-  }
-
-  // Billing, shipment, order, lines and discount redemption are written
-  // together or not at all - a failure half-way used to leave orphan rows.
-  let newOrder;
-  try {
-    newOrder = await Order.sequelize.transaction(async (transaction) => {
-      await Order.sequelize.query('SELECT pg_advisory_xact_lock(:key)', {
-        replacements: { key: ORDER_NUMBER_LOCK_KEY },
-        transaction,
-      });
-
-      const newBilling = await Billing.create({
-        name: fullName(billing.firstname, billing.lastname),
-        firstline: billing.firstline || "",
-        secondline: billing.secondline || "",
-        phone: billing.phone || "",
-        city: billing.city || "",
-        state: billing.state || "",
-        zip: billing.zip || "",
-        extra_informations: { email: billing.email || "" }
-      }, { transaction });
-
-      const newShipping = await Shipment.create({
-        name: recipient.name || "",
-        address: recipient.address || "",
-        firstline: recipient.firstline || "",
-        secondline: recipient.secondline || "",
-        email: recipient.email || "",
-        phone: recipient.phone || "",
-        city: recipient.city || "",
-        state: recipient.state || "",
-        zip: recipient.zip || "",
-        totalDeci,
-        totalWeight,
-        totalPrice: shippingPrice,
-        carrierId: carr.id,
-        userId: foundUser.id
-      }, { transaction });
-
-      const nextOrderNumber = await allocateOrderNumber(transaction);
-
-      const created = await Order.create({
-        name: recipient.name || "",
-        address: recipient.address || "",
-        firstline: recipient.firstline || "",
-        secondline: recipient.secondline || "",
-        email: recipient.email || "",
-        phone: recipient.phone || "",
-        city: recipient.city || "",
-        state: recipient.state || "",
-        zip: recipient.zip || "",
-        shippingCharges: shippingPrice,
-        shipmentId: newShipping.id,
-        billingId: newBilling.id,
-        // What Stripe says was charged - not a number from the request body.
-        price: amount,
-        // Flipped by confirmOrderPayment (below, or the Stripe webhook).
-        isPaid: false,
-        stripePaymentIntentId: stripeIntent.id,
-        discountCodeId: appliedDiscountCode ? appliedDiscountCode.id : null,
-        discountAmount: appliedDiscountCode ? discountAmount : null,
-        closure: "open",
-        userId: foundUser.id,
-        orderstatusId: 1,
-        customerId: myCustomer.id,
-        uniqueId: generateCustomUniqueId(),
-        orderNumber: nextOrderNumber,
-      }, { transaction });
-
-      await OrderItem.bulkCreate(
-        lineDrafts.map((line) => ({ ...line, orderId: created.id })),
-        { transaction }
-      );
-      await takeStock(lineDrafts.map((line) => ({ variantId: line.variant_id, quantity: line.quantity })), transaction);
-
-      if (appliedDiscountCode) {
-        await DiscountCode.increment('timesUsed', { by: 1, where: { id: appliedDiscountCode.id }, transaction });
-        await DiscountCodeRedemption.create({
-          discountCodeId: appliedDiscountCode.id,
-          userId: foundUser.id,
-          orderId: created.id,
-        }, { transaction });
-      }
-
-      return created;
-    });
-  } catch (err) {
-    // Two submits for the same payment raced past the check at the top; the
-    // unique index on stripePaymentIntentId let exactly one of them through.
-    if (err.name === 'SequelizeUniqueConstraintError') {
-      const winner = await Order.findOne({ where: { stripePaymentIntentId: stripeIntent.id } });
-      if (winner) return orderResponse(winner);
-    }
-    throw err;
-  }
-
-  for (const mismatch of priceMismatches) {
-    console.warn(
-      `Order price mismatch: variant ${mismatch.variantId}, user ${pricingUser?.id ?? 'guest'} - client sent ${mismatch.clientPrice}, server resolved ${mismatch.serverPrice}`
-    );
-    await logOrderChange({
-      orderId: newOrder.id, actorUserId: null, action: 'price_mismatch', field: `variant_${mismatch.variantId}`,
-      oldValue: mismatch.clientPrice, newValue: mismatch.serverPrice,
-    }).catch((err) => console.error('Failed to log price mismatch', err.message));
-  }
-
-  // The webhook for this payment has usually fired already (it is sent the
-  // moment the card is confirmed, before the browser calls us) and found no
-  // order to mark. Stripe has just told us the payment succeeded, so mark
-  // it here; the webhook stays as the path for payments that settle later.
-  if (paymentSucceeded) {
-    try {
-      await confirmOrderPayment(stripeIntent);
-    } catch (err) {
-      console.error('Failed to confirm payment for order', newOrder.id, err);
-    }
-  }
-
-  // Empty the shopper's persistent cart now that the order is placed - not
-  // critical enough to fail the whole order over if it doesn't work.
-  try {
-    const cartId = foundUser.cartId || (await User.findByPk(foundUser.id)).cartId;
-    if (cartId) {
-      await Cart.update({ productArray: [] }, { where: { id: cartId } });
-    }
-  } catch (err) {
-    console.error('Failed to clear cart for user', foundUser && foundUser.id, err);
-  }
-
-  await CheckoutDraft.destroy({ where: { paymentIntentId: stripeIntent.id } }).catch(() => {});
-
-  return orderResponse(newOrder);
-};
-
-// Webhook fallback: the payment succeeded but no order was ever posted for
-// it. Builds the order from what the shopper had entered at checkout.
-const createOrderFromDraft = async (paymentIntentId) => {
-  const existing = await Order.findOne({ where: { stripePaymentIntentId: paymentIntentId } });
-  if (existing) return existing;
-
-  const draft = await CheckoutDraft.findOne({ where: { paymentIntentId } });
-  if (!draft) return null;
-
-  const created = await createOrder({
-    userInfo: draft.userId ? { id: draft.userId } : null,
-    order: { ...draft.payload, paymentIntent: { id: paymentIntentId } },
-  });
-  console.warn(`Order ${created.orderNumber} created from checkout draft for PaymentIntent ${paymentIntentId}`);
-  await logOrderChange({
-    orderId: created.id, actorUserId: null, action: 'created_from_draft', field: 'payment_intent', oldValue: null, newValue: paymentIntentId,
-  }).catch(() => {});
-  return created;
 };
 
 const createManualOrder = async (data, actorUserId) => {
@@ -1482,8 +1244,8 @@ const finalizePendingCheckout = async (order, owner, checkout, transaction) => {
 
 // The one place an Order gets marked paid, and the one place a real
 // Transaction/Invoice row gets created. Called from the Stripe webhook
-// (payment_intent.succeeded) and from createOrder when Stripe reports the
-// intent as already succeeded. Idempotent and safe to run concurrently: the
+// (payment_intent.succeeded), the checkout status endpoint and the
+// pending-order sweep. Idempotent and safe to run concurrently: the
 // order row is locked for the duration, and everything is written in one
 // transaction so a failure can't leave a paid order without its invoice.
 const confirmOrderPayment = async (stripePaymentIntent) => {
@@ -1614,10 +1376,8 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
 
 module.exports = {
     getOrders,
-    createOrder,
     createManualOrder,
     confirmOrderPayment,
-    createOrderFromDraft,
     PENDING_PAYMENT,
     resolvePalletTotalsFromOrderItems,
     stockMoveForStatusChange,

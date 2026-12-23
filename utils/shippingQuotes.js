@@ -32,14 +32,11 @@ const validPriceCents = (price) => {
 const recordQuotes = async (items, zip, options) => {
     try {
         const { ShippingQuote } = require('../db/models')
-        // shortcut: also stored without the ZIP, for the old storefront, which starts
-        // its payment without an address; drop the second key with POST /stripe/create-payment-intent.
-        const keys = [quoteKey(items, zip), hashItems(items)]
+        const itemsHash = quoteKey(items, zip)
         const expiresAt = new Date(Date.now() + QUOTE_TTL_MS)
         const rows = (options || [])
-            .map((option) => ({ cents: validPriceCents(option.priceTotal), carrierName: option.carrierName || null }))
-            .filter((row) => row.cents !== null)
-            .flatMap((row) => keys.map((itemsHash) => ({ itemsHash, priceCents: row.cents, carrierName: row.carrierName, expiresAt })))
+            .map((option) => ({ itemsHash, priceCents: validPriceCents(option.priceTotal), carrierName: option.carrierName || null, expiresAt }))
+            .filter((row) => row.priceCents !== null)
         if (rows.length > 0) await ShippingQuote.bulkCreate(rows)
         await ShippingQuote.destroy({ where: { expiresAt: { [Op.lt]: new Date() } } })
     } catch (err) {
@@ -56,22 +53,16 @@ const isQuotedPrice = async (items, zip, price, carrierName) => {
     return hasQuote({ itemsHash: quoteKey(items, zip), priceCents: cents, ...(carrierName === undefined ? {} : { carrierName }) })
 }
 
-// Old storefront only: the quote is checked against the cart, not the address.
-const isQuotedPriceAnyZip = async (items, price) => {
-    const cents = validPriceCents(price)
-    return cents === null ? false : hasQuote({ itemsHash: hashItems(items), priceCents: cents })
-}
-
 // Stored on orders whose carrier did not come from a recorded quote.
 const STANDARD_CARRIER = 'Standard Shipping'
 
 // The carrier name an order may store: the one the client sent when a live
 // quote for this cart named it (at `price`, unless shipping is free), else
-// STANDARD_CARRIER. Without a `zip` only the cart is checked (old storefront).
+// STANDARD_CARRIER.
 const quotedCarrierName = async (items, zip, carrierName, price) => {
     const name = String(carrierName ?? '').trim()
     if (!name) return STANDARD_CARRIER
-    const where = { itemsHash: zip == null ? hashItems(items) : quoteKey(items, zip), carrierName: name }
+    const where = { itemsHash: quoteKey(items, zip), carrierName: name }
     const cents = validPriceCents(price)
     if (cents) where.priceCents = cents
     return (await hasQuote(where)) ? name : STANDARD_CARRIER
@@ -85,4 +76,4 @@ const hasQuote = async (where) => {
     return Boolean(row)
 }
 
-module.exports = { hashItems, quoteKey, toCents, validPriceCents, recordQuotes, isQuotedPrice, isQuotedPriceAnyZip, quotedCarrierName, STANDARD_CARRIER, QUOTE_TTL_MS }
+module.exports = { hashItems, quoteKey, toCents, validPriceCents, recordQuotes, isQuotedPrice, quotedCarrierName, STANDARD_CARRIER, QUOTE_TTL_MS }
