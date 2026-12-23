@@ -162,6 +162,8 @@ function palletsToUpsPackages(pallets) {
 }
 
 // Same fix on the Taibeta side - one Commodities entry per pallet.
+// FreightClass, NMFC, Description (and AdditionalMarkings, UNNumber, PackingGroup) are
+// hard-coded placeholders (Swagger-style "string"/1), not derived from the cart: confirm with Taibeta.
 function palletsToTaibetaCommodities(pallets) {
   return pallets.map((p) => ({
     HandlingQuantity: 1,
