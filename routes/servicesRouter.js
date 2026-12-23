@@ -72,6 +72,17 @@ const httpStatusOf = (err) => {
   return Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
 };
 
+// Every carrier call of one request shares a 15 s deadline (UPS token and rate
+// calls included), so the shipping step answers within ~20 s with the ZIP lookup.
+const CARRIER_TIMEOUT_MS = 15000;
+
+// Express 4 does not catch a rejected async handler: the request would hang.
+const answerOrFail = (handler) => (req, res) =>
+  handler(req, res).catch((err) => {
+    console.error("Shipping endpoint error:", err?.response?.data || err?.message || err);
+    if (!res.headersSent) res.status(500).json({ error: "Shipping service temporarily unavailable" });
+  });
+
 const serviceCodes = {
   "03": "UPS Ground",
   "02": "UPS 2nd Day Air",
@@ -170,7 +181,7 @@ function palletsToTaibetaCommodities(pallets) {
   }));
 }
 
-router.post("/sending-options", async (req, res) => {
+router.post("/sending-options", answerOrFail(async (req, res) => {
   const { recipient, items } = req.body;
 
   let pallets;
@@ -209,7 +220,7 @@ router.post("/sending-options", async (req, res) => {
         LegacySupport: false,
         CustomerReferenceNumber: "string",
       },
-      // { timeout: 35000 }
+      { signal: AbortSignal.timeout(CARRIER_TIMEOUT_MS) }
     );
     if (!Array.isArray(response.data)) {
       console.error("Taibeta sending-options unexpected response:", response.data);
@@ -224,12 +235,12 @@ router.post("/sending-options", async (req, res) => {
     res.status(500).json({ error: "Shipping service temporarily unavailable" });
   }
 
-});
+}));
 
 
 // `source` ("ups" or "freight") asks one carrier group only, so the storefront
 // can send both at once and show whichever answers first. Without it, both.
-router.post("/combined-shipping-options", async (req, res) => {
+router.post("/combined-shipping-options", answerOrFail(async (req, res) => {
   const { recipient, items, source } = req.body;
   if (source !== undefined && source !== "ups" && source !== "freight") {
     return res.status(400).json({ error: 'source must be "ups" or "freight".' });
@@ -259,6 +270,7 @@ router.post("/combined-shipping-options", async (req, res) => {
   // is why no UPS option ever appeared - small carts were quoted as freight only.
   const upsPackages = parcels ? palletsToUpsPackages(parcels) : null;
   const taibetaCommodities = palletsToTaibetaCommodities(pallets);
+  const signal = AbortSignal.timeout(CARRIER_TIMEOUT_MS);
 
   try {
     // UPS ve Taibeta API isteklerini Promise.all ile çalıştırıyoruz
@@ -267,7 +279,7 @@ router.post("/combined-shipping-options", async (req, res) => {
       (async () => {
         if (!wantUps || !upsPackages) return [];
         try {
-          const token = await getUpsToken();
+          const token = await getUpsToken(signal);
           const results = await Promise.allSettled(
             Object.entries(serviceCodes).map(async ([code, name]) => {
               const response = await axios.post(
@@ -297,6 +309,7 @@ router.post("/combined-shipping-options", async (req, res) => {
                     Authorization: `Bearer ${token}`,
                     "Content-Type": "application/json",
                   },
+                  signal,
                 }
               );
 
@@ -344,7 +357,7 @@ router.post("/combined-shipping-options", async (req, res) => {
               DimensionUnits: 1,
               LegacySupport: false,
             },
-            { timeout: 35000 }
+            { signal }
           );
           if (!Array.isArray(response.data)) return [];
 
@@ -384,7 +397,7 @@ router.post("/combined-shipping-options", async (req, res) => {
     console.error("Combined shipping error:", error.response?.data || error.message);
     res.status(500).json({ error: "Shipping service temporarily unavailable" });
   }
-});
+}));
 
 
 module.exports = router;
