@@ -156,7 +156,7 @@ const generateInvoicePDF = async (orderId) => {
 
 
     // Build invoice line items from orderItems
-    let invoiceLineItems = orderItems.map((item, idx) => ({
+    let invoiceLineItems = orderItems.map((item) => ({
         // item.stock never existed on OrderItem (that field is code) - the
         // invoice's SKU column has been rendering blank for every invoice.
         // Matches generatePackingSlipPDF's identical, already-correct
@@ -206,7 +206,7 @@ const generateInvoicePDF = async (orderId) => {
     try {
         const logoBuffer = fs.readFileSync(logoPath);
         logoBase64 = `data:image/png;base64,${logoBuffer.toString('base64')}`;
-    } catch (err) {
+    } catch {
         logoBase64 = '';
     }
 
@@ -343,7 +343,7 @@ const generatePackingSlipPDF = async (orderId) => {
     try {
         const logoBuffer = fs.readFileSync(logoPath);
         logoBase64 = `data:image/png;base64,${logoBuffer.toString('base64')}`;
-    } catch (err) {
+    } catch {
         logoBase64 = '';
     }
 

@@ -2,8 +2,6 @@ const router = (module.exports = require('express').Router())
 const AppError = require('../utils/appError')
 const { getVariant, getVariantByIdList } = require('../controller/variantController')
 
-const requireAuth = require('../middleware/requireAuth')
-const requireAdmin = require('../middleware/requireAdmin')
 
 
 // Get variant

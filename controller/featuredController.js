@@ -1,6 +1,6 @@
 const AppError = require('../utils/appError')
 const  {Featured, Variant}  = require('../db/models');
-const { createOrWhere, createAndWhere } = require('./scopes');
+const { createAndWhere } = require('./scopes');
 const { Op } = require('sequelize');
 
 

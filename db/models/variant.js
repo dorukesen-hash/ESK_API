@@ -120,10 +120,6 @@ pallet_weight: {
     type: Sequelize.INTEGER,
     allowNull: true,
   },
-pallet_length: {
-    type: Sequelize.INTEGER,
-    allowNull: true,
-  },
   unit: {
     type: Sequelize.STRING,
     allowNull: true,

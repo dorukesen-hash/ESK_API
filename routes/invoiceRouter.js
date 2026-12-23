@@ -1,5 +1,4 @@
 const router = (module.exports = require('express').Router())
-const AppError = require('../utils/appError')
 const { generateInvoicePDF, generatePackingSlipPDF } = require('../controller/invoiceController');
 const requireAuth = require('../middleware/requireAuth')
 const requireOrderAccess = require('../middleware/requireOrderAccess')

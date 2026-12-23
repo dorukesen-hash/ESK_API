@@ -1,4 +1,4 @@
-const { Sequelize, Op } = require("sequelize");
+const { Op } = require("sequelize");
 const {
   Category,
   Subcategory,
@@ -76,7 +76,6 @@ const updateSubCategoryAdmin = async (data) => {
   const { id, name, available, description_id, description, desc2,variants } = data;
 
   try {
-    let descId;
 
     if (description_id) {
       await Description.update(
@@ -86,13 +85,11 @@ const updateSubCategoryAdmin = async (data) => {
         },
         { where: { id: description_id } }
       );
-      descId = description_id;
     } else {
-      const Desc = await Description.create({
+      await Description.create({
         text: description || "",
         list_items: desc2.list_items || [],
       });
-      descId = Desc.id;
     }
 
     await Subcategory.update(
@@ -353,7 +350,7 @@ const getVariantsForAdmin = async (data) => {
   });
 };
 
-const addVariantForAdmin = async (data) => {};
+const addVariantForAdmin = async () => {};
 
 const updateVariantForAdmin = async (data, userId) => {
   const { id, bulk, clear, ...fields } = data;

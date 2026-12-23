@@ -200,7 +200,7 @@ router.post("/sending-options", answerOrFail(async (req, res) => {
   if (!destinationState) {
     try {
       destinationState = await findState(recipient?.PostalCode);
-    } catch (err) {
+    } catch {
       return res.status(400).json({ error: "Invalid or unsupported ZIP code" });
     }
   }

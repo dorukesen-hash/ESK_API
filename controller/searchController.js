@@ -1,4 +1,3 @@
-const AppError = require('../utils/appError')
 const  { Variant, CatalogNode}  = require('../db/models');
 const { QueryTypes, Op } = require('sequelize');
 const { createAndWhere } = require('./scopes');

@@ -1,4 +1,3 @@
-const { Op } = require('sequelize')
 const  {Carrier, Shipment}  = require('../db/models')
 const AppError = require('../utils/appError')
 

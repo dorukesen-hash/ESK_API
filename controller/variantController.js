@@ -5,15 +5,12 @@ const {
   PackageInfo,
   PalletInfo,
   Price,
-  Spesification,
   Featured,
 } = require("../db/models");
 const Variant = require("../db/models/variant");
-const { ProductImages, Image, VariantImages } = require("../db/models");
+const { Image, VariantImages } = require("../db/models");
 const XLSX = require("xlsx");
 const AppError = require("../utils/appError");
-const Description = require("../db/models/description");
-const Dimension = require("../db/models/dimensions");
 const { logVariantCreate } = require("./variantAuditController");
 const { getPricingOverrideInfo } = require("../utils/pricing");
 

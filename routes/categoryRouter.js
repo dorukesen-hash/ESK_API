@@ -1,6 +1,5 @@
 const router = (module.exports = require('express').Router())
 const { getCategories } = require('../controller/categoryController')
-const AppError = require('../utils/appError')
 
 
 // Description

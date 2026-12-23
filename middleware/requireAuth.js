@@ -18,7 +18,7 @@ const requireAuth = async (req, res, next) => {
     // Verify the token
     try {
         req.user = jwt.verify(accessToken, process.env.JWT_SECRET);
-    } catch (error) {
+    } catch {
         return res.status(401).json({ message: "Invalid or expired token" });
     }
 

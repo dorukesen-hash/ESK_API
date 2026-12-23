@@ -24,10 +24,12 @@ const {
   verifyToken,
 } = require("../controller/tokenController");
 const { issuedBeforeCutoff } = require("../middleware/requireAuth");
+const validate = require("../middleware/validate");
+const schemas = require("../middleware/requestSchemas");
 
 //Register
 //POST /api/auth/register
-router.post("/register", authLimiter(), async (req, res) => {
+router.post("/register", authLimiter(), validate(schemas.register), async (req, res) => {
   try {
     const { email, password, name, surname } = req.body;
     if (!email || typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
@@ -72,7 +74,7 @@ router.post("/register", authLimiter(), async (req, res) => {
       message: "Account created. Check your email to confirm your address.",
       verificationRequired: true,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Error registering user" });
   }
 });
@@ -116,7 +118,7 @@ router.get(
 
 // Login
 // POST /api/auth/login
-router.post("/login", authLimiter(), async (req, res) => {
+router.post("/login", authLimiter(), validate(schemas.login), async (req, res) => {
   try {
     const { email, password } = req.body;
     // One message for every failure, so the response never says whether an
@@ -138,7 +140,7 @@ router.post("/login", authLimiter(), async (req, res) => {
 
     // Generate new access and refresh tokens and update user
     const { token, reftoken } = generateTokens(user);
-    const updatedUser = await updateUser(user.id, { token, reftoken });
+    await updateUser(user.id, { token, reftoken });
 
     // Set tokens in HttpOnly cookies
     res.cookie("accessToken", token, {
@@ -180,7 +182,7 @@ router.post("/login", authLimiter(), async (req, res) => {
     };
 
     res.json({data: safeUser, message: "Login successful" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Error logging in" });
   }
 });
@@ -208,7 +210,7 @@ router.post("/logout", logoutLimiter, async (req, res) => {
     res.clearCookie("userCart");
 
     res.json({ message: "Logout successful!" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Logout failed" });
   }
 });
@@ -237,7 +239,7 @@ router.post("/refresh-token", refreshLimiter, async (req, res) => {
     const { token, reftoken } = generateTokens(user);
 
     // save both tokens to DB
-    const updatedUser = await updateUser(user.id, { token, reftoken });
+    await updateUser(user.id, { token, reftoken });
 
     // Set tokens in HttpOnly cookies
     res.cookie("accessToken", token, {
@@ -253,7 +255,7 @@ router.post("/refresh-token", refreshLimiter, async (req, res) => {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
     res.status(200).json({ message: "Tokens updated" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Refresh token renewal failed" });
   }
 });
@@ -275,7 +277,7 @@ router.post("/verify-email", authLimiter(), async (req, res) => {
       await updateUser(user.id, { emailVerifiedAt: new Date(), isActive: true });
     }
     return res.status(200).json({ message: "Email confirmed. You can log in now." });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ message: "Email confirmation failed" });
   }
 });
@@ -296,7 +298,7 @@ router.post("/resend-verification", authLimiter(), async (req, res) => {
 
 // Forgot pasword
 // POST /api/auth/forgot-password
-router.post("/forgot-password", authLimiter(), async (req, res) => {
+router.post("/forgot-password", authLimiter(), validate(schemas.forgotPassword), async (req, res) => {
   const genericMessage = "If that email address is in our system, we have sent a link to reset your password.";
   try {
     const { email } = req.body;
@@ -314,14 +316,14 @@ router.post("/forgot-password", authLimiter(), async (req, res) => {
     }
 
     return res.status(200).json({ message: genericMessage });
-  } catch (error) {
+  } catch {
     return res.status(200).json({ message: genericMessage });
   }
 });
 
 // Reset password
 // POST /api/auth/reset-password/:token
-router.post("/reset-password/:token", authLimiter(), async (req, res) => {
+router.post("/reset-password/:token", authLimiter(), validate(schemas.resetPassword), async (req, res) => {
   try {
     const { token } = req.params;
     const { password } = req.body;
@@ -351,7 +353,7 @@ router.post("/reset-password/:token", authLimiter(), async (req, res) => {
     });
 
     return res.status(200).json({ message: "Password updated successfully" });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ message: "Password reset failed" });
   }
 });
