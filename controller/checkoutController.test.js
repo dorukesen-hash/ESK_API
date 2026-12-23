@@ -25,8 +25,17 @@ test('cleanContact refuses a missing name, bad email, bad state or bad ZIP', () 
 })
 
 test('totalsOf splits the charged amount into goods and shipping', () => {
-    assert.deepEqual(totalsOf({ price: '555.00', shippingCharges: '100.00', discountAmount: null }),
-        { subtotal: 455, discountAmount: 0, shipping: 100, total: 555 })
+    assert.deepEqual(totalsOf({ price: '555.00', shippingCharges: '100.00', discountAmount: null }, ['455.00']),
+        { itemsSubtotal: 455, subtotal: 455, discountAmount: 0, shipping: 100, total: 555 })
+})
+
+test('totalsOf reports itemsSubtotal: the item lines before any discount code, as the quote does', () => {
+    // List $100, account price 20% off = $80 line; a 30%-off code on list price wins: $70 charged.
+    const totals = totalsOf({ price: '70.00', shippingCharges: '0.00', discountAmount: '30.00' }, ['80.00'])
+    assert.equal(totals.itemsSubtotal, 80)
+    assert.equal(totals.subtotal, 70)
+    assert.equal(totals.discountAmount, 30)
+    assert.equal(totalsOf({ price: '10', shippingCharges: '0' }, [3.333, 6.667]).itemsSubtotal, 10)
 })
 
 test('isIntentGone is true only when Stripe says the PaymentIntent does not exist', () => {

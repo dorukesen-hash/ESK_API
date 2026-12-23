@@ -40,6 +40,12 @@ const User = db.define(
             type: Sequelize.BOOLEAN,
             defaultValue: false,
         },
+        // Set by logout and password reset: access and refresh tokens issued
+        // before it are refused, on every device.
+        tokensValidAfter: {
+            type: Sequelize.DATE,
+            allowNull: true,
+        },
         // Set once the address is proven: verification link, Google sign-in
         // or a completed password reset. Password login requires it.
         emailVerifiedAt: {

@@ -34,6 +34,8 @@ const NEW_COLUMNS = [
     // Existing accounts count as verified, so nobody is locked out by the new rule.
     { table: 'user', column: 'email_verified_at', type: 'TIMESTAMP WITH TIME ZONE', backfill: 'UPDATE "user" SET "email_verified_at" = NOW()' },
     { table: 'variant', column: 'stock_quantity', type: 'INTEGER' },
+    // NULL until the first logout/reset, so every existing session keeps working.
+    { table: 'user', column: 'tokens_valid_after', type: 'TIMESTAMP WITH TIME ZONE' },
 ]
 
 async function ensureColumns() {

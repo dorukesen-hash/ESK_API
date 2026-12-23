@@ -121,11 +121,14 @@ const discardPendingOrder = async (order) => {
     return true
 }
 
-const totalsOf = (order) => {
+// lineTotals: the order item prices. They carry the shopper's account price
+// but no discount code, so their sum is the quote's itemsSubtotal.
+const totalsOf = (order, lineTotals) => {
     const total = Number(order.price) || 0
     const shipping = Number(order.shippingCharges) || 0
     const discountAmount = Number(order.discountAmount) || 0
-    return { subtotal: Math.round((total - shipping) * 100) / 100, discountAmount, shipping, total }
+    const itemsSubtotal = Math.round(lineTotals.reduce((sum, value) => sum + Number(value), 0) * 100) / 100
+    return { itemsSubtotal, subtotal: Math.round((total - shipping) * 100) / 100, discountAmount, shipping, total }
 }
 
 // POST /checkout/sessions
@@ -236,7 +239,7 @@ const createCheckoutSession = async (data, reqUser) => {
     return {
         paymentIntentId: intent.id,
         clientSecret: intent.client_secret,
-        ...totalsOf(order),
+        ...totalsOf(order, pricing.lines.map((line) => line.lineTotal)),
     }
 }
 
@@ -261,7 +264,7 @@ const getCheckoutSessionStatus = async (session) => {
         lines: items.map((item) => ({
             title: item.title, sku: item.code, quantity: item.quantity, lineTotal: Number(item.price), image: item.imgurl,
         })),
-        ...totalsOf(order),
+        ...totalsOf(order, items.map((item) => item.price)),
     }
 }
 

@@ -255,6 +255,14 @@ test('updateOrder merges the admin note into extra_informations instead of overw
     assert.equal(updates.order[0].values.city, 'Austin')
 })
 
+test('updateOrder writes only shipping address fields to the order', async () => {
+    const { updateOrder } = require('./orderController')
+    const updates = stubOrderEdit()
+    await updateOrder(5, { shippingAddress: { name: 'Jane', email: 'j@example.com', zip: '75001', price: '0.01', isPaid: true, orderstatusId: 4, userId: 3 } })
+    const { extra_informations, ...written } = updates.order[0].values
+    assert.deepEqual(written, { name: 'Jane', email: 'j@example.com', zip: '75001' })
+})
+
 test('updateOrder writes only address fields to the order\'s own billing row', async () => {
     const { updateOrder } = require('./orderController')
     const updates = stubOrderEdit()

@@ -1,12 +1,19 @@
 const express = require('express');
 const multer = require('multer');
+const AppError = require('../utils/appError');
 const { uploadImage, removeImages } = require('../controller/r2Controller');
 const { addImage, deleteImage, getImages, deleteImageConnections } = require('../controller/imageController');
 const { SubcategoryImages, ProductImages, VariantImages, CatalogNodeImages } = require("../db/models");
 
 const router = express.Router();
 const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+const upload = multer({
+    storage: storage,
+    limits: { fileSize: 10 * 1024 * 1024 }, // over it: 413 via the error handler
+    fileFilter: (req, file, cb) => file.mimetype?.startsWith('image/')
+        ? cb(null, true)
+        : cb(new AppError('Only image files can be uploaded.', 400)),
+});
 
 //Upload image to R2 and save URL to database
 router.post('/upload', upload.single('file'), async (req, res) => {

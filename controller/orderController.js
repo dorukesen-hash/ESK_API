@@ -332,6 +332,9 @@ const getSingleOrder = async (id) => {
 }
 
 const BILLING_FIELDS = ['name', 'firstline', 'secondline', 'phone', 'city', 'state', 'zip'];
+// What the admin order form sends; anything else (price, isPaid...) is never written here.
+const SHIPPING_FIELDS = [...BILLING_FIELDS, 'email'];
+const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
 const updateOrder = async (id, data) => {
  const { billingAddress, shippingAddress, adminNote} = data;
@@ -341,7 +344,7 @@ const updateOrder = async (id, data) => {
   // update or create billing address - billingAddress is optional, an order
   // may be edited (e.g. just the admin note) without touching billing at all
   if (billingAddress) {
-    const fields = Object.fromEntries(BILLING_FIELDS.filter((key) => billingAddress[key] !== undefined).map((key) => [key, billingAddress[key]]));
+    const fields = pick(billingAddress, BILLING_FIELDS);
     // The billing email lives in Billing.extra_informations.
     const email = billingAddress.extra_informations?.email ?? billingAddress.email;
 
@@ -364,7 +367,7 @@ const updateOrder = async (id, data) => {
   const extra = { ...order.extra_informations };
   if (adminNote !== undefined) extra.adminNote = adminNote;
  // Order update - shipping address
-    await Order.update({...shippingAddress, extra_informations: extra }, { where: { id:id } });
+    await Order.update({ ...pick(shippingAddress, SHIPPING_FIELDS), extra_informations: extra }, { where: { id:id } });
 }
 
 // What a status change does to stock: cancelling puts the units back,
