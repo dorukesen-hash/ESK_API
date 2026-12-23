@@ -19,6 +19,13 @@ stubModule('../utils/stock', {
     takeStock: async (lines, transaction) => { stockMoves.push({ lines, transaction }) },
 })
 
+const stripeCalls = []
+const fakeStripe = { paymentIntents: {
+    retrieve: async (id) => { stripeCalls.push(['retrieve', id]); return fakeStripe.intent },
+    cancel: async (id) => { stripeCalls.push(['cancel', id]); return {} },
+} }
+stubModule('stripe', () => fakeStripe)
+
 const db = require('../db')
 const models = require('../db/models')
 const { Order, User, Customer, Shipment, DiscountCodeRedemption, Transaction, Invoice, OrderItem, InvoiceLineItems } = models
@@ -110,4 +117,59 @@ test('confirmOrderPayment links a logged-in checkout to its user', async () => {
     assert.equal(await confirmOrderPayment({ id: 'pi_1', amount: 12000 }), 'paid')
     assert.equal(order.userId, 7)
     assert.equal(order.customerId, 70)
+})
+
+test('a paid amount that does not match: one alert, recorded on the order, never marked paid', async () => {
+    stubPeople()
+    sent.length = 0
+    const order = pendingOrder()
+    stubCheckoutRows(order)
+    let transactions = 0
+    Transaction.create = async () => { transactions += 1 }
+
+    const intent = { id: 'pi_1', amount: 9900, currency: 'usd', status: 'succeeded' }
+    assert.equal(await confirmOrderPayment(intent), 'amount_mismatch')
+
+    assert.equal(order.isPaid, false)
+    assert.equal(transactions, 0)
+    assert.equal(order.closure, 'open', 'out of the hidden pending state, so the admin list shows it')
+    assert.equal(order.orderstatusId, 4, 'On Hold')
+    assert.equal(order.orderNumber, '100011')
+    const flag = order.extra_informations.paymentMismatch
+    assert.equal(flag.paidCents, 9900)
+    assert.equal(flag.expectedCents, 12000)
+    assert.equal(flag.paymentIntentId, 'pi_1')
+    assert.ok(flag.at)
+
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].email, process.env.ORDER_NOTIFY_EMAIL)
+    for (const part of ['100011', '120.00', '99.00', 'pi_1']) assert.ok(sent[0].message.includes(part), part)
+
+    // The webhook retry, the status page and the sweep all land here again.
+    assert.equal(await confirmOrderPayment(intent), 'amount_mismatch')
+    assert.equal(sent.length, 1, 'the alert is sent once')
+    assert.equal(order.extra_informations.paymentMismatch, flag)
+    assert.equal(order.isPaid, false)
+})
+
+test('the pending-order sweep never deletes an order whose payment did not match', async () => {
+    const { sweepPendingOrders } = require('./checkoutController')
+    const flagged = pendingOrder({
+        createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+        extra_informations: { paymentMismatch: { paidCents: 9900, expectedCents: 12000 } },
+    })
+    let destroyed = 0
+    Order.unscoped = () => ({ findAll: async () => [flagged], findOne: async () => flagged })
+    flagged.destroy = async () => { destroyed += 1 }
+    OrderItem.destroy = async () => { destroyed += 1 }
+    OrderItem.findAll = async () => []
+    models.CheckoutDraft.destroy = async () => 0
+    db.transaction = async (fn) => fn(fakeTransaction)
+    fakeStripe.intent = { id: 'pi_1', status: 'canceled' }
+    stripeCalls.length = 0
+
+    await sweepPendingOrders()
+
+    assert.equal(destroyed, 0)
+    assert.deepEqual(stripeCalls.filter(([call]) => call === 'cancel'), [])
 })

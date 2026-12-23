@@ -79,6 +79,8 @@ const isIntentGone = (err) => err?.code === 'resource_missing' || err?.statusCod
 // discount-code use, cancels the PaymentIntent and deletes the rows. Returns
 // false (and leaves everything in place) if the payment went through after all.
 const discardPendingOrder = async (order) => {
+    // Stripe took money for it (a different amount): staff decide, never the sweep.
+    if (order.extra_informations?.paymentMismatch) return false
     try {
         await stripe.paymentIntents.cancel(order.stripePaymentIntentId)
     } catch (err) {

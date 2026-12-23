@@ -19,6 +19,7 @@ const XLSX = require('xlsx');
 // getOrders' status filter above already relies on).
 const REFUNDED_STATUS_ID = 6;
 const CANCELLED_STATUS_ID = 5;
+const ON_HOLD_STATUS_ID = 4;
 
 function generateCustomUniqueId() {
   const now = new Date();
@@ -1251,7 +1252,21 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
     // the intent now reports something else, a human needs to look at it.
     const expectedCents = Math.round(Number(order.price) * 100);
     const paidCents = Number(stripePaymentIntent.amount) || 0;
+    // Money was taken, so the order is kept: turned into a real order put
+    // On Hold (visible to staff), never marked paid, never refunded here.
+    // The flag records it once - every later call (webhook retry, status
+    // page, sweep) stops here without alerting again.
     if (paidCents !== expectedCents) {
+      if (order.extra_informations?.paymentMismatch) return { status: 'amount_mismatch' };
+      if (order.closure === PENDING_PAYMENT && owner && pendingCheckout) {
+        await finalizePendingCheckout(order, owner, pendingCheckout, transaction);
+      }
+      order.orderstatusId = ON_HOLD_STATUS_ID;
+      order.extra_informations = {
+        ...order.extra_informations,
+        paymentMismatch: { paidCents, expectedCents, paymentIntentId: stripePaymentIntent.id, at: new Date().toISOString() },
+      };
+      await order.save({ transaction });
       return { status: 'amount_mismatch', order, expectedCents, paidCents };
     }
 
@@ -1315,16 +1330,29 @@ const confirmOrderPayment = async (stripePaymentIntent) => {
     return { status: 'paid', order, orderItems };
   });
 
-  if (result.status === 'amount_mismatch') {
+  if (result.status === 'amount_mismatch' && result.order) {
+    const { order, expectedCents, paidCents } = result;
     console.error(
-      `Payment amount mismatch for order ${result.order.id}: expected ${result.expectedCents}, Stripe reports ${result.paidCents}`
+      `Payment amount mismatch for order ${order.id}: expected ${expectedCents}, Stripe reports ${paidCents}`
     );
     await logOrderChange({
-      orderId: result.order.id, actorUserId: null, action: 'payment_amount_mismatch', field: 'price',
-      oldValue: result.expectedCents / 100, newValue: result.paidCents / 100,
+      orderId: order.id, actorUserId: null, action: 'payment_amount_mismatch', field: 'price',
+      oldValue: expectedCents / 100, newValue: paidCents / 100,
     }).catch((err) => console.error('Failed to log payment mismatch', err.message));
-    return result.status;
+    // shortcut: the flag is committed before the mail, so a failed send is not retried; it stays in the log and audit trail.
+    try {
+      await sendEmail({
+        email: process.env.ORDER_NOTIFY_EMAIL || "info@eskpackaging.com",
+        subject: `Payment amount mismatch - order ${order.orderNumber}`,
+        message: `Order ${order.orderNumber} (id ${order.id}): expected $${(expectedCents / 100).toFixed(2)}, `
+          + `Stripe charged $${(paidCents / 100).toFixed(2)} (PaymentIntent ${stripePaymentIntent.id}). `
+          + `The order is On Hold and not marked paid. Check it in Stripe and refund or correct it by hand.`,
+      });
+    } catch (err) {
+      console.error('Failed to send payment mismatch alert for order', order.id, err.message);
+    }
   }
+  if (result.status === 'amount_mismatch') return result.status;
 
   // Confirmation email goes out only once the payment is real - it used to
   // be sent on order creation, before anything had been verified.
