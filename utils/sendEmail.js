@@ -35,8 +35,8 @@ const sendEmail = async (options) => {
 
         return filePath
     }
-    const source = fs.readFileSync(findPath(), 'utf-8').toString()
-    const template = handlebars.compile(source)
+    // A subject with no template (e.g. an internal alert) goes out as plain text.
+    const templatePath = findPath()
     const replacements = {
         username: options.username,
         orderNumber: options.orderNumber,
@@ -48,7 +48,9 @@ const sendEmail = async (options) => {
         claim: options.claim || null,
         customer: options.customer || null,
     }
-    const htmlToSend = template(replacements)
+    const htmlToSend = templatePath
+        ? handlebars.compile(fs.readFileSync(templatePath, 'utf-8').toString())(replacements)
+        : undefined
 
     const transporter = nodemailer.createTransport({
         host: process.env.SMPT_HOST,

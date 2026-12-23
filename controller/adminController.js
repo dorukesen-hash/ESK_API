@@ -4,7 +4,6 @@ const {
   Subcategory,
   Product,
   Variant,
-  SubcategoryImages,
   Image,
   ProductImages,
   VariantImages,
@@ -37,34 +36,6 @@ const deleteCategoryAdmin = async (id) => {
   await Product.destroy({ where: { categoryId: parseInt(id) } });
   await Subcategory.destroy({ where: { categoryId: parseInt(id) } });
   return await Category.destroy({ where: { id: parseInt(id) } });
-};
-
-//ADMIN -PRODUCTS - SUBCATEGORIES TAB / GET ALL
-const getSubCategoriesforAdmin = async (searchItem) => {
-  const opt = [];
-  const categoryWhere = {};
-
-  if (searchItem && searchItem !== "") {
-    opt.push({
-      [Op.or]: [{ name: { [Op.iLike]: `%${searchItem}%` } }],
-    });
-    categoryWhere.name = { [Op.iLike]: `%${searchItem}%` };
-  }
-
-  return await Subcategory.findAndCountAll({
-    where: createAndWhere(opt),
-    include: [
-      {
-        model: Category,
-        where:
-          Object.keys(categoryWhere).length > 0 ? categoryWhere : undefined,
-        required: false,
-      },
-      { model: Variant, attributes: ["id", "title", "sku"] },
-      { model: Product, attributes: ["id", "title"] },
-      { model: SubcategoryImages, include: [{ model: Image }], separate: true, order: [["position", "ASC"]] },
-    ],
-  });
 };
 
 //ADMIN -PRODUCTS - SUBCATEGORIES TAB / ADD
@@ -437,7 +408,6 @@ module.exports = {
   updateCategoryAdmin,
   deleteCategoryAdmin,
   addCategoryAdmin,
-  getSubCategoriesforAdmin,
   addSubCategoryAdmin,
   updateSubCategoryAdmin,
   deleteSubCategoryAdmin,

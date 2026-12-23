@@ -1,11 +1,11 @@
 const crypto = require('crypto')
-const { Op, literal, col } = require('sequelize')
+const { Op, literal } = require('sequelize')
 const Stripe = require('stripe')
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY)
 const models = require('../db/models')
 const { Order, OrderItem, Variant, VariantImages, Image, Carrier, DiscountCode, DiscountCodeRedemption, CheckoutDraft, User } = models
 const AppError = require('../utils/appError')
-const { resolveOrderPricing, assertPurchasable } = require('../utils/pricing')
+const { resolveOrderPricing, assertPurchasable, redeemDiscountCode } = require('../utils/pricing')
 const { toCents, validPriceCents, isQuotedPrice, quotedCarrierName } = require('../utils/shippingQuotes')
 const { qualifiesForFreeShipping } = require('../utils/shippingRules')
 const { reserveStock, releaseStock } = require('../utils/stock')
@@ -79,6 +79,8 @@ const isIntentGone = (err) => err?.code === 'resource_missing' || err?.statusCod
 // discount-code use, cancels the PaymentIntent and deletes the rows. Returns
 // false (and leaves everything in place) if the payment went through after all.
 const discardPendingOrder = async (order) => {
+    // Stripe took money for it (a different amount): staff decide, never the sweep.
+    if (order.extra_informations?.paymentMismatch) return false
     try {
         await stripe.paymentIntents.cancel(order.stripePaymentIntentId)
     } catch (err) {
@@ -117,19 +119,6 @@ const discardPendingOrder = async (order) => {
         await fresh.destroy({ force: true, transaction })
     })
     return true
-}
-
-// Counts one more use of a code, refusing when the limit was reached in the
-// meantime - the check and the increment are a single statement.
-const redeemDiscountCode = async (code, transaction) => {
-    const [counted] = await DiscountCode.update(
-        { timesUsed: literal('times_used + 1') },
-        {
-            where: { id: code.id, [Op.or]: [{ maxUses: null }, { timesUsed: { [Op.lt]: col('max_uses') } }] },
-            transaction,
-        }
-    )
-    if (counted === 0) throw new AppError('This discount code has reached its usage limit.', 400)
 }
 
 const totalsOf = (order) => {

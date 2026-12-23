@@ -1,4 +1,5 @@
-const { SpecialPrices } = require('../db/models');
+const { Op, literal, col } = require('sequelize');
+const { SpecialPrices, DiscountCode } = require('../db/models');
 const AppError = require('./appError');
 const { assertValidItems } = require('./paymentVerification');
 
@@ -123,6 +124,19 @@ const validateDiscountCode = async (rawCode, { subtotal, user, models }) => {
 
     return row;
 };
+
+// Counts one more use of a code, refusing when the limit was reached in the
+// meantime - the check and the increment are a single statement.
+const redeemDiscountCode = async (code, transaction) => {
+    const [counted] = await DiscountCode.update(
+        { timesUsed: literal('times_used + 1') },
+        {
+            where: { id: code.id, [Op.or]: [{ maxUses: null }, { timesUsed: { [Op.lt]: col('max_uses') } }] },
+            transaction,
+        }
+    )
+    if (counted === 0) throw new AppError('This discount code has reached its usage limit.', 400)
+}
 
 const computeDiscountAmount = (discountCodeRow, subtotal) => {
     const amount = discountCodeRow.type === 'fixed'
@@ -257,6 +271,7 @@ module.exports = {
     validateDiscountCode,
     isPastLastDay,
     computeDiscountAmount,
+    redeemDiscountCode,
     resolveOrderPricing,
     assertPurchasable,
 };
