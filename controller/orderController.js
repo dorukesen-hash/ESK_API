@@ -331,26 +331,40 @@ const getSingleOrder = async (id) => {
    return attachRefundTotals(order)
 }
 
+const BILLING_FIELDS = ['name', 'firstline', 'secondline', 'phone', 'city', 'state', 'zip'];
+
 const updateOrder = async (id, data) => {
  const { billingAddress, shippingAddress, adminNote} = data;
+  const order = await Order.findByPk(id);
+  if (!order) throw new AppError('Order not found.', 404);
 
   // update or create billing address - billingAddress is optional, an order
   // may be edited (e.g. just the admin note) without touching billing at all
   if (billingAddress) {
-    const { name, firstline, secondline, city, state, zip, phone, email } = billingAddress;
+    const fields = Object.fromEntries(BILLING_FIELDS.filter((key) => billingAddress[key] !== undefined).map((key) => [key, billingAddress[key]]));
+    // The billing email lives in Billing.extra_informations.
+    const email = billingAddress.extra_informations?.email ?? billingAddress.email;
 
     if (billingAddress.id) {
-      await Billing.update(billingAddress, { where: { id: billingAddress.id } });
+      if (Number(billingAddress.id) !== order.billingId) {
+        throw new AppError('This billing address does not belong to the order.', 400);
+      }
+      if (email !== undefined) {
+        const current = await Billing.findByPk(order.billingId);
+        fields.extra_informations = { ...current?.extra_informations, email };
+      }
+      await Billing.update(fields, { where: { id: order.billingId } });
     } else {
-      const newBilling = await Billing.create({
-        name, firstline, secondline, city, state, zip, phone, email
-      });
+      const newBilling = await Billing.create({ ...fields, extra_informations: email !== undefined ? { email } : null });
       await Order.update({ billingId: newBilling.id }, { where: { id } });
     }
   }
 
+  // Merged, not replaced: extra_informations also holds e.g. paymentMismatch.
+  const extra = { ...order.extra_informations };
+  if (adminNote !== undefined) extra.adminNote = adminNote;
  // Order update - shipping address
-    await Order.update({...shippingAddress,extra_informations :{adminNote} }, { where: { id:id } });
+    await Order.update({...shippingAddress, extra_informations: extra }, { where: { id:id } });
 }
 
 // What a status change does to stock: cancelling puts the units back,

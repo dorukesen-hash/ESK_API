@@ -233,3 +233,40 @@ test('manual order: any other failure is not retried', async () => {
     await assert.rejects(() => createManualOrder(manualOrder, 1), /boom/)
     assert.equal(transactions(), 1)
 })
+
+const stubOrderEdit = () => {
+    const updates = { order: [], billing: [] }
+    Order.findByPk = async () => ({ id: 5, billingId: 11, extra_informations: { adminNote: 'old', paymentMismatch: { paidCents: 1 } } })
+    Order.update = async (values, options) => { updates.order.push({ values, options }); return [1] }
+    Billing.findByPk = async () => ({ id: 11, extra_informations: { email: 'old@example.com', kept: true } })
+    Billing.update = async (values, options) => { updates.billing.push({ values, options }); return [1] }
+    return updates
+}
+
+test('updateOrder merges the admin note into extra_informations instead of overwriting it', async () => {
+    const { updateOrder } = require('./orderController')
+    let updates = stubOrderEdit()
+    await updateOrder(5, { adminNote: 'new' })
+    assert.deepEqual(updates.order[0].values.extra_informations, { adminNote: 'new', paymentMismatch: { paidCents: 1 } })
+
+    updates = stubOrderEdit()
+    await updateOrder(5, { shippingAddress: { city: 'Austin' } })
+    assert.deepEqual(updates.order[0].values.extra_informations, { adminNote: 'old', paymentMismatch: { paidCents: 1 } })
+    assert.equal(updates.order[0].values.city, 'Austin')
+})
+
+test('updateOrder writes only address fields to the order\'s own billing row', async () => {
+    const { updateOrder } = require('./orderController')
+    const updates = stubOrderEdit()
+    await updateOrder(5, { billingAddress: { id: 11, name: 'Jane', zip: '75001', userId: 3, createdAt: 'x', extra_informations: { email: 'new@example.com', evil: 1 } } })
+    assert.deepEqual(updates.billing[0].values, { name: 'Jane', zip: '75001', extra_informations: { email: 'new@example.com', kept: true } })
+    assert.deepEqual(updates.billing[0].options, { where: { id: 11 } })
+})
+
+test('updateOrder refuses a billing id that belongs to another order', async () => {
+    const { updateOrder } = require('./orderController')
+    const updates = stubOrderEdit()
+    await assert.rejects(() => updateOrder(5, { billingAddress: { id: 12, name: 'Jane' } }), (err) => err.statusCode === 400)
+    assert.equal(updates.billing.length, 0)
+    assert.equal(updates.order.length, 0)
+})
