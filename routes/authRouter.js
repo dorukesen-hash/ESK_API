@@ -24,10 +24,12 @@ const {
   verifyToken,
 } = require("../controller/tokenController");
 const { issuedBeforeCutoff } = require("../middleware/requireAuth");
+const validate = require("../middleware/validate");
+const schemas = require("../middleware/requestSchemas");
 
 //Register
 //POST /api/auth/register
-router.post("/register", authLimiter(), async (req, res) => {
+router.post("/register", authLimiter(), validate(schemas.register), async (req, res) => {
   try {
     const { email, password, name, surname } = req.body;
     if (!email || typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
@@ -116,7 +118,7 @@ router.get(
 
 // Login
 // POST /api/auth/login
-router.post("/login", authLimiter(), async (req, res) => {
+router.post("/login", authLimiter(), validate(schemas.login), async (req, res) => {
   try {
     const { email, password } = req.body;
     // One message for every failure, so the response never says whether an
@@ -296,7 +298,7 @@ router.post("/resend-verification", authLimiter(), async (req, res) => {
 
 // Forgot pasword
 // POST /api/auth/forgot-password
-router.post("/forgot-password", authLimiter(), async (req, res) => {
+router.post("/forgot-password", authLimiter(), validate(schemas.forgotPassword), async (req, res) => {
   const genericMessage = "If that email address is in our system, we have sent a link to reset your password.";
   try {
     const { email } = req.body;
@@ -321,7 +323,7 @@ router.post("/forgot-password", authLimiter(), async (req, res) => {
 
 // Reset password
 // POST /api/auth/reset-password/:token
-router.post("/reset-password/:token", authLimiter(), async (req, res) => {
+router.post("/reset-password/:token", authLimiter(), validate(schemas.resetPassword), async (req, res) => {
   try {
     const { token } = req.params;
     const { password } = req.body;

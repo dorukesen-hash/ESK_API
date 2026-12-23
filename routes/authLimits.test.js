@@ -24,7 +24,7 @@ const statusesOf = async (path, times) => {
 test('using up the login allowance leaves forgot-password its own', async () => {
     const login = await statusesOf('/api/auth/login', 11)
     assert.equal(login.at(-1), 429, 'login itself is limited')
-    assert.equal((await post('/api/auth/forgot-password')).status, 200)
+    assert.equal((await post('/api/auth/forgot-password', { email: 'nobody@example.com' })).status, 200)
 })
 
 test('logout and refresh-token are limited, with room for normal use', async () => {

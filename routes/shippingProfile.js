@@ -2,6 +2,8 @@ const { getShippingprofiles, saveShippingprofiles, editShippingprofiles, deleteS
 const AppError = require('../utils/appError')
 const requireAuth = require('../middleware/requireAuth')
 const isAdminUser = require('../utils/isAdminUser')
+const validate = require('../middleware/validate')
+const schemas = require('../middleware/requestSchemas')
 
 const router = (module.exports = require('express').Router())
 
@@ -17,7 +19,7 @@ router.get('/', requireAuth, async (req, res, next) => {
 
 // Save shippingprofile
 // POST /api/shippingprofiles/
-router.post('/', requireAuth, async (req, res, next) => {
+router.post('/', requireAuth, validate(schemas.addressCreate), async (req, res, next) => {
     try {
         const { user, body } = req
         const data = await saveShippingprofiles({ user, body })
@@ -29,7 +31,7 @@ router.post('/', requireAuth, async (req, res, next) => {
 
 // Update shippingprofile
 // PUT /api/shippingprofiles/:id
-router.put('/:id', requireAuth, async (req, res, next) => {
+router.put('/:id', requireAuth, validate(schemas.addressUpdate), async (req, res, next) => {
     try {
         const { id } = req.params
         if (!id) throw new AppError('No parameter found', 400)
