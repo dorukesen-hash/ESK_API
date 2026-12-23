@@ -3,7 +3,7 @@ const bcrypt = require("bcryptjs");
 const passport = require("passport");
 const crypto = require("crypto");
 const isProduction = process.env.NODE_ENV === 'production';
-const { authLimiter } = require("../middleware/rateLimiters");
+const { authLimiter, logoutLimiter, refreshLimiter } = require("../middleware/rateLimiters");
 const MIN_PASSWORD_LENGTH = 8;
 // Cost 10 like real hashes; compared against when the account does not exist.
 const DUMMY_PASSWORD_HASH = "$2a$10$k3IKKP9mNCzzzB665ZlziOfqCBHHb/F5w7vD1ElAn9whpKIwIOjHC";
@@ -27,7 +27,7 @@ const { issuedBeforeCutoff } = require("../middleware/requireAuth");
 
 //Register
 //POST /api/auth/register
-router.post("/register", authLimiter, async (req, res) => {
+router.post("/register", authLimiter(), async (req, res) => {
   try {
     const { email, password, name, surname } = req.body;
     if (!email || typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
@@ -116,7 +116,7 @@ router.get(
 
 // Login
 // POST /api/auth/login
-router.post("/login", authLimiter, async (req, res) => {
+router.post("/login", authLimiter(), async (req, res) => {
   try {
     const { email, password } = req.body;
     // One message for every failure, so the response never says whether an
@@ -187,7 +187,7 @@ router.post("/login", authLimiter, async (req, res) => {
 
 // Logout
 // POST /api/auth/logout
-router.post("/logout", async (req, res) => {
+router.post("/logout", logoutLimiter, async (req, res) => {
   try {
     // Revoke the stored tokens when we know who is logging out; the cookies
     // are cleared either way, so an expired session can still log out.
@@ -215,7 +215,7 @@ router.post("/logout", async (req, res) => {
 
 // Refresh token
 // POST /api/auth/refresh-token
-router.post("/refresh-token", async (req, res) => {
+router.post("/refresh-token", refreshLimiter, async (req, res) => {
   try {
     const providedToken = req.cookies.refreshToken;
     if (!providedToken)
@@ -263,7 +263,7 @@ router.post("/refresh-token", async (req, res) => {
 
 // Confirm an email address from the emailed link
 // POST /api/auth/verify-email  { token }
-router.post("/verify-email", authLimiter, async (req, res) => {
+router.post("/verify-email", authLimiter(), async (req, res) => {
   try {
     const claim = readVerificationToken(req.body?.token);
     const user = claim ? await getUserById(claim.id) : null;
@@ -282,7 +282,7 @@ router.post("/verify-email", authLimiter, async (req, res) => {
 
 // Send the confirmation link again
 // POST /api/auth/resend-verification  { email }
-router.post("/resend-verification", authLimiter, async (req, res) => {
+router.post("/resend-verification", authLimiter(), async (req, res) => {
   const genericMessage = "If that account still needs confirming, we have sent a new link.";
   try {
     const user = req.body?.email ? await getUserByEmail(req.body.email) : null;
@@ -296,7 +296,7 @@ router.post("/resend-verification", authLimiter, async (req, res) => {
 
 // Forgot pasword
 // POST /api/auth/forgot-password
-router.post("/forgot-password", authLimiter, async (req, res) => {
+router.post("/forgot-password", authLimiter(), async (req, res) => {
   const genericMessage = "If that email address is in our system, we have sent a link to reset your password.";
   try {
     const { email } = req.body;
@@ -321,7 +321,7 @@ router.post("/forgot-password", authLimiter, async (req, res) => {
 
 // Reset password
 // POST /api/auth/reset-password/:token
-router.post("/reset-password/:token", authLimiter, async (req, res) => {
+router.post("/reset-password/:token", authLimiter(), async (req, res) => {
   try {
     const { token } = req.params;
     const { password } = req.body;
