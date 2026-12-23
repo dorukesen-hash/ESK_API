@@ -145,29 +145,6 @@ const getUserByReftoken = async (reftoken) => {
 
 
 
-const loginUser = async (email, password) => {
-    const user = await User.findOne({
-        where: { email: email.trim().toLowerCase() },
-    })
-    if (!user)
-        throw new AppError(`Email not found.`, 500)
-
-    if (!user.validatePassword(password))
-        throw new AppError(`Incorrect password.`, 500)
-
-    if (!user.isAuthenticated)
-        throw new AppError(
-            `Your account has not been verified yet. Please check your email to verify your account.`,
-            500
-        )
-
-    if (!user.isActive) {
-        throw new AppError('Account frozen, please contact support', 500)
-    }
-
-    return user
-}
-
 const getUsers = async () => {
     return await User.findAll()
 }
@@ -214,7 +191,6 @@ module.exports = {
     updateUserAdmin,
     getUserById,
     getUserByReftoken,
-    loginUser,
     getUsers,
     deleteUser,
     getUserBy,

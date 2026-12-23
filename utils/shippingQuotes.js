@@ -6,7 +6,7 @@ const QUOTE_TTL_MS = 2 * 60 * 60 * 1000 // 2 hours
 const toCents = (price) => Math.round(Number(price) * 100)
 
 // Cart identity independent of key naming (shipping endpoints use
-// `variantId`, POST /orders uses `id`) and of line order.
+// and checkout use `variantId`, the rate cache key uses `id`) and of line order.
 const hashItems = (items) => {
     const normalized = (items || [])
         .map((item) => `${Number(item.variantId ?? item.id)}:${Number(item.quantity)}`)

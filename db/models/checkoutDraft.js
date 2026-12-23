@@ -2,9 +2,9 @@ const Sequelize = require('sequelize')
 const db = require('../index.js')
 
 // The checkout details (addresses, items, carrier) the shopper had entered
-// when their payment intent was created. If the payment succeeds but the
-// browser never gets to POST /orders (tab closed, connection lost), the
-// Stripe webhook builds the order from this row instead of losing it.
+// when their payment intent was created. Written by the old checkout; the
+// current one (POST /checkout/sessions) keeps the order row itself, and the
+// sweep deletes leftover drafts after DRAFT_TTL_MS.
 const CheckoutDraft = db.define(
     'checkout_draft',
     {

@@ -178,9 +178,9 @@ const assertPurchasable = (lines) => {
 };
 
 // Single source of truth for "what does this cart's items subtotal cost,
-// after whichever discount actually wins" - shared by create-payment-intent
-// (to compute the Stripe charge) and createOrder (to compute and persist the
-// stored order total), so the two can never drift apart.
+// after whichever discount actually wins" - shared by POST /checkout/sessions
+// (createCheckoutSession: the stored order total and the Stripe charge) and
+// the cart quote (POST /orders/quote), so the two can never drift apart.
 //
 // A discount code and the customer's blanket discountPercent don't stack -
 // per user decision, whichever discount is larger wins for the whole order.

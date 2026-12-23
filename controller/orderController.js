@@ -442,8 +442,9 @@ const completeOrder = async (data, actorUserId) => {
 
   const order = await Order.findOne({where: { id: data.orderId}})
 
-  // createOrder() always sets shipmentId at checkout time (a shipping-quote
-  // Shipment, not a fulfillment one), so checking shipmentId here made this
+  // Every placed order already has a shipmentId (finalizePendingCheckout or
+  // createManualOrder creates a shipping-quote Shipment, not a fulfillment
+  // one), so checking shipmentId here made this
   // a no-op for essentially every real order - only the status matters for
   // "has this order already been marked complete."
   if (order.orderstatusId === 3) {
@@ -453,7 +454,7 @@ const completeOrder = async (data, actorUserId) => {
     throw new AppError('A cancelled or refunded order cannot be completed.', 400);
   }
 
-  // Update the SAME Shipment row createOrder() created at checkout time
+  // Update the SAME Shipment row created when the order was placed
   // (order.shipmentId is always set by then) instead of creating a second
   // one and repointing order.shipmentId at it - that used to silently
   // orphan the original row (with its real deci/weight/address quote data)
@@ -757,7 +758,8 @@ const orderEmailTotals = (orderPrice, shippingPrice) => {
   };
 };
 
-// Shared by createOrder (right after placing) and resendOrderConfirmation
+// Shared by confirmOrderPayment (once the payment is real), createManualOrder
+// and resendOrderConfirmation
 // (on-demand, e.g. "I never got my confirmation email") so the two can
 // never drift into sending different-looking emails for the same order.
 const sendOrderConfirmationEmail = async (order, orderItemsList, billingName, shippingTotalPrice) => {
@@ -1192,7 +1194,7 @@ const createManualOrder = async (data, actorUserId) => {
   }
   const { newOrder, orderItems, billingName, shippingTotal } = written;
 
-  // Mirrors createOrder's automatic confirmation email - a paid manual
+  // Mirrors the confirmation email a paid checkout gets - a paid manual
   // order is a completed sale just as much as a card order, and the
   // customer should hear about it the same way.
   if (isPaid) {

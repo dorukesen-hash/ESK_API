@@ -77,7 +77,7 @@ const getDiscountCodeRedemptions = async (id) => {
 // Public preview for the cart page's coupon input - validates a customer-
 // typed code against their real cart contents and tells them whether it
 // applied, without creating a Stripe PaymentIntent. Uses the exact same
-// resolveOrderPricing() that create-payment-intent/createOrder use, so the
+// resolveOrderPricing() that POST /checkout/sessions uses, so the
 // preview can never promise a discount that checkout won't actually give.
 const previewDiscountCode = async (data, reqUser) => {
     const { items, discountCode } = data;
