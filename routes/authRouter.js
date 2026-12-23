@@ -189,9 +189,12 @@ router.post("/logout", async (req, res) => {
   try {
     // Revoke the stored tokens when we know who is logging out; the cookies
     // are cleared either way, so an expired session can still log out.
-    if (req.user?.id) {
+    // An expired access cookie leaves only the refresh cookie to say who it is.
+    const userId = req.user?.id
+      ?? (req.cookies?.refreshToken && (await getUserByReftoken(req.cookies.refreshToken))?.id);
+    if (userId) {
       // Owner's rule: logout ends the sessions on every device.
-      await updateUser(req.user.id, { token: null, reftoken: null, tokensValidAfter: new Date() });
+      await updateUser(userId, { token: null, reftoken: null, tokensValidAfter: new Date() });
     }
 
     // Must repeat the attributes the cookies were set with, or the browser

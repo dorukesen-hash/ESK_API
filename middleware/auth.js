@@ -9,6 +9,9 @@ const authMiddleware = async (req, res, next) => {
             req.user = jwt.verify(accessToken, process.env.JWT_SECRET);
             console.log("Middleware: login with accessToken success!");
         } catch (error) {
+            // Logout must work with an expired access cookie: it goes on
+            // unauthenticated and uses the refresh cookie instead.
+            if (req.method === "POST" && /^\/api\/auth\/logout\/?$/i.test(req.path)) return next();
             return res.status(401).json({ message: "Invalid or expired token" });
         }
     }

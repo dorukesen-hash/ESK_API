@@ -72,3 +72,23 @@ test('user-details answers 401 to an access token issued before logout', async (
     const res = await fetch(`${base}/api/user/user-details`, { headers: { Cookie: `accessToken=${access(now - 60)}` } })
     assert.equal(res.status, 401)
 })
+
+test('logout with an expired access cookie and only the refresh cookie still revokes and clears cookies', async () => {
+    updates.length = 0
+    const rt = refresh(now)
+    const expired = jwt.sign({ id: 7, iat: now - 7200, exp: now - 3600 }, process.env.JWT_SECRET)
+    User.findOne = async ({ where }) => (where.reftoken === rt ? { id: 7, reftoken: rt } : null)
+    const res = await post('/api/auth/logout', { cookie: `accessToken=${expired}; refreshToken=${rt}` })
+    assert.equal(res.status, 200)
+    const update = updates.find((u) => u.where.id === 7)
+    assert.ok(update, 'the refresh token owner is revoked')
+    assert.equal(update.fields.reftoken, null)
+    const cleared = res.headers.getSetCookie().join('\n')
+    assert.match(cleared, /accessToken=;/)
+    assert.match(cleared, /refreshToken=;/)
+})
+
+test('an invalid access cookie on any other route is still 401 and authenticates nobody', async () => {
+    const res = await fetch(`${base}/api/user/user-details`, { headers: { Cookie: 'accessToken=not-a-jwt' } })
+    assert.equal(res.status, 401)
+})
