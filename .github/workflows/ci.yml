@@ -76,6 +76,7 @@ jobs:
           node-version-file: package.json
           cache: npm
       - run: npm ci
+      - run: npm run lint
       # Create the schema once (db.sync + startup column/index steps) on the
       # empty database, so a startup failure shows up here and not mid-test.
       - name: Sync schema

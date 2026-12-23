@@ -10,7 +10,7 @@ const requireAdmin = async (req, res, next) => {
         }
 
         next();
-    } catch (error) {
+    } catch {
         return res.status(403).json({ message: "Admin access required." });
     }
 };

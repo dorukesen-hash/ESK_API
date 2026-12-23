@@ -74,7 +74,7 @@ router.post("/register", authLimiter(), validate(schemas.register), async (req, 
       message: "Account created. Check your email to confirm your address.",
       verificationRequired: true,
     });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Error registering user" });
   }
 });
@@ -140,7 +140,7 @@ router.post("/login", authLimiter(), validate(schemas.login), async (req, res) =
 
     // Generate new access and refresh tokens and update user
     const { token, reftoken } = generateTokens(user);
-    const updatedUser = await updateUser(user.id, { token, reftoken });
+    await updateUser(user.id, { token, reftoken });
 
     // Set tokens in HttpOnly cookies
     res.cookie("accessToken", token, {
@@ -182,7 +182,7 @@ router.post("/login", authLimiter(), validate(schemas.login), async (req, res) =
     };
 
     res.json({data: safeUser, message: "Login successful" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Error logging in" });
   }
 });
@@ -210,7 +210,7 @@ router.post("/logout", logoutLimiter, async (req, res) => {
     res.clearCookie("userCart");
 
     res.json({ message: "Logout successful!" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Logout failed" });
   }
 });
@@ -239,7 +239,7 @@ router.post("/refresh-token", refreshLimiter, async (req, res) => {
     const { token, reftoken } = generateTokens(user);
 
     // save both tokens to DB
-    const updatedUser = await updateUser(user.id, { token, reftoken });
+    await updateUser(user.id, { token, reftoken });
 
     // Set tokens in HttpOnly cookies
     res.cookie("accessToken", token, {
@@ -255,7 +255,7 @@ router.post("/refresh-token", refreshLimiter, async (req, res) => {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
     res.status(200).json({ message: "Tokens updated" });
-  } catch (error) {
+  } catch {
     res.status(500).json({ message: "Refresh token renewal failed" });
   }
 });
@@ -277,7 +277,7 @@ router.post("/verify-email", authLimiter(), async (req, res) => {
       await updateUser(user.id, { emailVerifiedAt: new Date(), isActive: true });
     }
     return res.status(200).json({ message: "Email confirmed. You can log in now." });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ message: "Email confirmation failed" });
   }
 });
@@ -316,7 +316,7 @@ router.post("/forgot-password", authLimiter(), validate(schemas.forgotPassword),
     }
 
     return res.status(200).json({ message: genericMessage });
-  } catch (error) {
+  } catch {
     return res.status(200).json({ message: genericMessage });
   }
 });
@@ -353,7 +353,7 @@ router.post("/reset-password/:token", authLimiter(), validate(schemas.resetPassw
     });
 
     return res.status(200).json({ message: "Password updated successfully" });
-  } catch (error) {
+  } catch {
     return res.status(500).json({ message: "Password reset failed" });
   }
 });

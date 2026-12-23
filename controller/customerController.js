@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Customer, Cart, User, ShippingProfiles, Order, SpecialPrices, Variant } = require('../db/models');
+const { Customer, User, ShippingProfiles, Order, SpecialPrices, Variant } = require('../db/models');
 const { createAndWhere } = require('./scopes');
 
 const getCustomers = async (data) => {

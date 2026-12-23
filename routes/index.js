@@ -1,6 +1,5 @@
 const api = (module.exports = require('express').Router())
 
-const checklogin = require('../middleware/checkLogin')
 const requireAuth = require('../middleware/requireAuth')
 const requireAdmin = require('../middleware/requireAdmin')
 const requireAdminForWrites = require('../middleware/requireAdminForWrites')

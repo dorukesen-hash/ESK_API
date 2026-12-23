@@ -1,7 +1,6 @@
 const { Claim, User } = require('../db/models')
 const { Op } = require('sequelize')
 const sendEmail = require('../utils/sendEmail')
-const AppError = require('../utils/appError')
 
 const createClaim = async (req, res, next) => {
   try {
