@@ -953,6 +953,15 @@ const allocateOrderNumber = async (transaction) => {
   return String(Number.isFinite(last) && last >= 100001 ? last + 1 : 100001);
 };
 
+// Holds ORDER_NUMBER_LOCK_KEY until the transaction ends.
+const lockOrderNumbers = (transaction) => Order.sequelize.query('SELECT pg_advisory_xact_lock(:key)', {
+  replacements: { key: ORDER_NUMBER_LOCK_KEY },
+  transaction,
+});
+
+const isOrderNumberClash = (err) => err?.name === 'SequelizeUniqueConstraintError' && 'order_number' in (err.fields || {});
+const MANUAL_ORDER_ATTEMPTS = 3;
+
 const createManualOrder = async (data, actorUserId) => {
   const { customerId, newCustomer, recipient, billing, shipping, items, isPaid, paymentNote } = data;
 
@@ -962,64 +971,15 @@ const createManualOrder = async (data, actorUserId) => {
   if (items.some((item) => parseFloat(item.price) < 0)) {
     throw new AppError('Item price cannot be negative.', 400);
   }
-
-  let myCustomer;
-  let foundUser = null;
-  if (customerId) {
-    myCustomer = await Customer.findByPk(customerId);
-    if (!myCustomer) throw new AppError('Customer not found.', 404);
-    if (myCustomer.userId) foundUser = await User.findByPk(myCustomer.userId);
-  } else if (newCustomer?.email) {
-    foundUser = await User.findOne({ where: { email: newCustomer.email } });
-    if (!foundUser) {
-      foundUser = await User.create({
-        name: newCustomer.name || '',
-        surname: newCustomer.surname || '',
-        email: newCustomer.email,
-        phone: newCustomer.phone || '',
-        password: '',
-        isActive: true,
-      });
-    }
-    myCustomer = await ensureCustomerForUser(foundUser);
-  } else {
+  if (!customerId && !newCustomer?.email) {
     throw new AppError('A customer must be selected, or a new customer name/email provided.', 400);
   }
 
-  const newBilling = await Billing.create({
-    name: billing?.firstname || myCustomer.name || '',
-    firstline: billing?.firstline || '',
-    secondline: billing?.secondline || '',
-    phone: billing?.phone || myCustomer.phone || '',
-    city: billing?.city || '',
-    state: billing?.state || '',
-    zip: billing?.zip || '',
-    extra_informations: { email: billing?.email || myCustomer.email || '' },
-  });
-
-  const [carr] = await Carrier.findOrCreate({ where: { name: shipping?.carrier || '' } });
-
+  // Reads first - everything written below is one transaction, so an
+  // interrupted manual order leaves nothing behind.
   const { totalWeight, totalDeci } = await resolvePalletTotalsFromOrderItems(
     items.map((it) => ({ id: it.variantId, quantity: it.quantity }))
   );
-
-  const newShipping = await Shipment.create({
-    name: recipient?.name || myCustomer.name || '',
-    firstline: recipient?.firstline || '',
-    secondline: recipient?.secondline || '',
-    email: recipient?.email || myCustomer.email || '',
-    phone: recipient?.phone || '',
-    city: recipient?.city || '',
-    state: recipient?.state || '',
-    zip: recipient?.zip || '',
-    totalDeci,
-    totalWeight,
-    totalPrice: shipping?.price || 0,
-    carrierId: carr.id,
-    userId: foundUser?.id || null,
-  });
-
-  const nextOrderNumber = await allocateOrderNumber();
 
   let itemsTotal = 0;
   const itemRows = [];
@@ -1043,112 +1003,183 @@ const createManualOrder = async (data, actorUserId) => {
   }
   const shippingPrice = parseFloat(shipping?.price) || 0;
 
-  // Admin-applied discount code - reuses the exact same validation/amount
-  // logic real checkout uses (utils/pricing.js), just triggered manually
-  // instead of automatically. No "vs. the customer's blanket discount,
-  // whichever is bigger" comparison here (unlike resolveOrderPricing) -
-  // item prices are already admin-entered directly, so that comparison
-  // doesn't apply.
-  let appliedDiscountCode = null;
-  let discountAmount = 0;
-  if (data.discountCode) {
-    appliedDiscountCode = await validateDiscountCode(data.discountCode, { subtotal: itemsTotal, user: foundUser, models });
-    discountAmount = computeDiscountAmount(appliedDiscountCode, itemsTotal);
-  }
-  const totalPrice = itemsTotal - discountAmount + shippingPrice;
-
-  const newOrder = await Order.create({
-    name: recipient?.name || myCustomer.name || '',
-    firstline: recipient?.firstline || '',
-    secondline: recipient?.secondline || '',
-    email: recipient?.email || myCustomer.email || '',
-    phone: recipient?.phone || '',
-    city: recipient?.city || '',
-    state: recipient?.state || '',
-    zip: recipient?.zip || '',
-    shippingCharges: shippingPrice,
-    shipmentId: newShipping.id,
-    billingId: newBilling.id,
-    price: totalPrice,
-    isPaid: Boolean(isPaid),
-    stripePaymentIntentId: null,
-    closure: 'open',
-    userId: foundUser?.id || null,
-    orderstatusId: 1,
-    customerId: myCustomer.id,
-    uniqueId: generateCustomUniqueId(),
-    orderNumber: nextOrderNumber,
-    extra_informations: paymentNote ? { adminNote: paymentNote } : null,
-    discountCodeId: appliedDiscountCode ? appliedDiscountCode.id : null,
-    discountAmount: appliedDiscountCode ? discountAmount : null,
-  });
-
-  if (appliedDiscountCode) {
-    await DiscountCode.increment('timesUsed', { by: 1, where: { id: appliedDiscountCode.id } });
-    await DiscountCodeRedemption.create({
-      discountCodeId: appliedDiscountCode.id,
-      userId: foundUser?.id || null,
-      orderId: newOrder.id,
-    });
-  }
-
-  const orderItems = [];
-  for (const row of itemRows) {
-    orderItems.push(await OrderItem.create({ ...row, orderId: newOrder.id }));
-  }
-  await takeStock(itemRows.filter((row) => row.variant_id).map((row) => ({ variantId: row.variant_id, quantity: row.quantity })));
-
-  // confirmOrderPayment (the Stripe webhook) is the only other place an
-  // Invoice gets created - manual orders never go through it, so a paid
-  // manual order used to get no Invoice at all even though it's a real,
-  // completed sale just as much as a card order.
-  if (isPaid) {
-    const now = new Date().toISOString();
-    const invoice = await Invoice.create({
-      userId: newOrder.userId,
-      documentNumber: `INV-${newOrder.orderNumber}`,
-      issueDate: now,
-      paymentDate: now,
-      grandTotal: newOrder.price,
-      grandTotalInclVat: newOrder.price,
-      paymentTotal: newOrder.price,
-      paymentType: 'manual',
-      paymentPlatform: 'manual',
-      description: `Invoice for Order #${newOrder.orderNumber}`,
-    });
-    newOrder.invoiceId = invoice.id;
-    await newOrder.save();
-
-    // The freight the admin entered is what the order total includes - the
-    // invoice must not restate it from a rule of its own.
-    const freightAmount = Number(newOrder.shippingCharges) || 0;
-
-    for (const item of orderItems) {
-      await InvoiceLineItems.create({
-        invoiceId: invoice.id,
-        product_name: item.title,
-        quantity: item.quantity,
-        unit_price: item.quantity > 0 ? Number(item.price) / item.quantity : 0,
-        total_price: item.price,
-        created_at: new Date(),
-      });
+  const writeOrder = async (transaction) => {
+    let myCustomer;
+    let foundUser = null;
+    if (customerId) {
+      myCustomer = await Customer.findByPk(customerId, { transaction });
+      if (!myCustomer) throw new AppError('Customer not found.', 404);
+      if (myCustomer.userId) foundUser = await User.findByPk(myCustomer.userId, { transaction });
+    } else {
+      foundUser = await User.findOne({ where: { email: newCustomer.email }, transaction });
+      if (!foundUser) {
+        foundUser = await User.create({
+          name: newCustomer.name || '',
+          surname: newCustomer.surname || '',
+          email: newCustomer.email,
+          phone: newCustomer.phone || '',
+          password: '',
+          isActive: true,
+        }, { transaction });
+      }
+      myCustomer = await ensureCustomerForUser(foundUser, transaction);
     }
 
-    // Add freight/shipping as a separate invoice line item
-    await InvoiceLineItems.create({
-      invoiceId: invoice.id,
-      product_name: 'Freight',
-      quantity: 1,
-      unit_price: freightAmount,
-      total_price: freightAmount,
-      created_at: new Date(),
-    });
+    const newBilling = await Billing.create({
+      name: billing?.firstname || myCustomer.name || '',
+      firstline: billing?.firstline || '',
+      secondline: billing?.secondline || '',
+      phone: billing?.phone || myCustomer.phone || '',
+      city: billing?.city || '',
+      state: billing?.state || '',
+      zip: billing?.zip || '',
+      extra_informations: { email: billing?.email || myCustomer.email || '' },
+    }, { transaction });
 
-    // Mirrors createOrder's automatic confirmation email - a paid manual
-    // order is a completed sale just as much as a card order, and the
-    // customer should hear about it the same way.
+    const [carr] = await Carrier.findOrCreate({ where: { name: shipping?.carrier || '' }, transaction });
+
+    const newShipping = await Shipment.create({
+      name: recipient?.name || myCustomer.name || '',
+      firstline: recipient?.firstline || '',
+      secondline: recipient?.secondline || '',
+      email: recipient?.email || myCustomer.email || '',
+      phone: recipient?.phone || '',
+      city: recipient?.city || '',
+      state: recipient?.state || '',
+      zip: recipient?.zip || '',
+      totalDeci,
+      totalWeight,
+      totalPrice: shipping?.price || 0,
+      carrierId: carr.id,
+      userId: foundUser?.id || null,
+    }, { transaction });
+
+    // Admin-applied discount code - reuses the exact same validation/amount
+    // logic real checkout uses (utils/pricing.js), just triggered manually
+    // instead of automatically. No "vs. the customer's blanket discount,
+    // whichever is bigger" comparison here (unlike resolveOrderPricing) -
+    // item prices are already admin-entered directly, so that comparison
+    // doesn't apply.
+    let appliedDiscountCode = null;
+    let discountAmount = 0;
+    if (data.discountCode) {
+      appliedDiscountCode = await validateDiscountCode(data.discountCode, { subtotal: itemsTotal, user: foundUser, models });
+      discountAmount = computeDiscountAmount(appliedDiscountCode, itemsTotal);
+    }
+    const totalPrice = itemsTotal - discountAmount + shippingPrice;
+
+    // Same lock the checkout path holds while it numbers an order.
+    await lockOrderNumbers(transaction);
+    const nextOrderNumber = await allocateOrderNumber(transaction);
+
+    const newOrder = await Order.create({
+      name: recipient?.name || myCustomer.name || '',
+      firstline: recipient?.firstline || '',
+      secondline: recipient?.secondline || '',
+      email: recipient?.email || myCustomer.email || '',
+      phone: recipient?.phone || '',
+      city: recipient?.city || '',
+      state: recipient?.state || '',
+      zip: recipient?.zip || '',
+      shippingCharges: shippingPrice,
+      shipmentId: newShipping.id,
+      billingId: newBilling.id,
+      price: totalPrice,
+      isPaid: Boolean(isPaid),
+      stripePaymentIntentId: null,
+      closure: 'open',
+      userId: foundUser?.id || null,
+      orderstatusId: 1,
+      customerId: myCustomer.id,
+      uniqueId: generateCustomUniqueId(),
+      orderNumber: nextOrderNumber,
+      extra_informations: paymentNote ? { adminNote: paymentNote } : null,
+      discountCodeId: appliedDiscountCode ? appliedDiscountCode.id : null,
+      discountAmount: appliedDiscountCode ? discountAmount : null,
+    }, { transaction });
+
+    if (appliedDiscountCode) {
+      await DiscountCode.increment('timesUsed', { by: 1, where: { id: appliedDiscountCode.id }, transaction });
+      await DiscountCodeRedemption.create({
+        discountCodeId: appliedDiscountCode.id,
+        userId: foundUser?.id || null,
+        orderId: newOrder.id,
+      }, { transaction });
+    }
+
+    const orderItems = [];
+    for (const row of itemRows) {
+      orderItems.push(await OrderItem.create({ ...row, orderId: newOrder.id }, { transaction }));
+    }
+    await takeStock(itemRows.filter((row) => row.variant_id).map((row) => ({ variantId: row.variant_id, quantity: row.quantity })), transaction);
+
+    // confirmOrderPayment (the Stripe webhook) is the only other place an
+    // Invoice gets created - manual orders never go through it, so a paid
+    // manual order used to get no Invoice at all even though it's a real,
+    // completed sale just as much as a card order.
+    if (isPaid) {
+      const now = new Date().toISOString();
+      const invoice = await Invoice.create({
+        userId: newOrder.userId,
+        documentNumber: `INV-${newOrder.orderNumber}`,
+        issueDate: now,
+        paymentDate: now,
+        grandTotal: newOrder.price,
+        grandTotalInclVat: newOrder.price,
+        paymentTotal: newOrder.price,
+        paymentType: 'manual',
+        paymentPlatform: 'manual',
+        description: `Invoice for Order #${newOrder.orderNumber}`,
+      }, { transaction });
+      newOrder.invoiceId = invoice.id;
+      await newOrder.save({ transaction });
+
+      // The freight the admin entered is what the order total includes - the
+      // invoice must not restate it from a rule of its own.
+      const freightAmount = Number(newOrder.shippingCharges) || 0;
+
+      for (const item of orderItems) {
+        await InvoiceLineItems.create({
+          invoiceId: invoice.id,
+          product_name: item.title,
+          quantity: item.quantity,
+          unit_price: item.quantity > 0 ? Number(item.price) / item.quantity : 0,
+          total_price: item.price,
+          created_at: new Date(),
+        }, { transaction });
+      }
+
+      // Add freight/shipping as a separate invoice line item
+      await InvoiceLineItems.create({
+        invoiceId: invoice.id,
+        product_name: 'Freight',
+        quantity: 1,
+        unit_price: freightAmount,
+        total_price: freightAmount,
+        created_at: new Date(),
+      }, { transaction });
+    }
+
+    return { newOrder, orderItems, billingName: newBilling.name, shippingTotal: newShipping.totalPrice };
+  };
+
+  // A clash on the unique order number rolls the whole order back; write it again.
+  let written;
+  for (let attempt = 1; !written; attempt += 1) {
     try {
-      await sendOrderConfirmationEmail(newOrder, orderItems, newBilling.name, newShipping.totalPrice);
+      written = await Order.sequelize.transaction(writeOrder);
+    } catch (err) {
+      if (attempt >= MANUAL_ORDER_ATTEMPTS || !isOrderNumberClash(err)) throw err;
+    }
+  }
+  const { newOrder, orderItems, billingName, shippingTotal } = written;
+
+  // Mirrors createOrder's automatic confirmation email - a paid manual
+  // order is a completed sale just as much as a card order, and the
+  // customer should hear about it the same way.
+  if (isPaid) {
+    try {
+      await sendOrderConfirmationEmail(newOrder, orderItems, billingName, shippingTotal);
       await logOrderChange({
         orderId: newOrder.id, actorUserId: null, action: 'email_sent', field: 'initial', oldValue: null, newValue: newOrder.email,
       });
@@ -1176,10 +1207,7 @@ const PENDING_PAYMENT = 'pending_payment';
 // Billing/Shipment rows (kept on the order row until now, so abandoned
 // checkouts never show up in the shipments or customers lists).
 const finalizePendingCheckout = async (order, owner, checkout, transaction) => {
-  await Order.sequelize.query('SELECT pg_advisory_xact_lock(:key)', {
-    replacements: { key: ORDER_NUMBER_LOCK_KEY },
-    transaction,
-  });
+  await lockOrderNumbers(transaction);
   const { billing, carrierId, totalDeci, totalWeight } = checkout;
 
   const newBilling = await Billing.create({

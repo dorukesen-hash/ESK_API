@@ -48,9 +48,9 @@ const addCustomer = async (param) => {
 // Customer) silently miss anyone who hasn't ordered yet. Called from every
 // User-creation path (register, Google OAuth) and from the one-off backfill
 // for accounts that predate this.
-const ensureCustomerForUser = async (user) => {
+const ensureCustomerForUser = async (user, transaction) => {
     if (!user) return null;
-    const existing = await Customer.findOne({ where: { userId: user.id } });
+    const existing = await Customer.findOne({ where: { userId: user.id }, transaction });
     if (existing) return existing;
     return await Customer.create({
         name: user.name || '',
@@ -59,7 +59,7 @@ const ensureCustomerForUser = async (user) => {
         phone: user.phone || '',
         userId: user.id,
         isActive: user.isActive !== false,
-    });
+    }, { transaction });
 };
 
 // Full detail view for the admin "Customer accounts" tab - the Customer row

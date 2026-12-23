@@ -173,3 +173,63 @@ test('the pending-order sweep never deletes an order whose payment did not match
     assert.equal(destroyed, 0)
     assert.deepEqual(stripeCalls.filter(([call]) => call === 'cancel'), [])
 })
+
+// Records every write and the transaction it ran in.
+const stubManualOrderRows = () => {
+    const writes = []
+    const record = (name, result) => async (...args) => {
+        const options = args.find((a) => a && typeof a === 'object' && 'transaction' in a)
+        writes.push({ name, transaction: options?.transaction })
+        return typeof result === 'function' ? result(...args) : result
+    }
+    let transactionCount = 0
+    db.transaction = async (fn) => { transactionCount += 1; return fn({ ...fakeTransaction, n: transactionCount }) }
+    db.query = async (sql, options) => {
+        writes.push({ name: /pg_advisory_xact_lock/.test(sql) ? 'lock' : /MAX/.test(sql) ? 'max' : sql, transaction: options?.transaction })
+        return /MAX/.test(sql) ? [[{ last: '100010' }]] : [[]]
+    }
+    Customer.findByPk = async () => ({ id: 70, userId: 7, name: 'Reg', email: 'reg@example.com', phone: '' })
+    User.findByPk = async () => registered
+    Billing.create = record('billing', { id: 11, name: 'Reg' })
+    models.Carrier.findOrCreate = record('carrier', [{ id: 1 }])
+    models.Variant.findAll = async () => []
+    models.Variant.findOne = async () => null
+    Shipment.create = record('shipment', { id: 12, totalPrice: 0 })
+    OrderItem.create = record('orderItem', (row) => row)
+    Invoice.create = record('invoice', { id: 13 })
+    InvoiceLineItems.create = record('invoiceLine', {})
+    return { writes, transactions: () => transactionCount }
+}
+
+const manualOrder = { customerId: 70, items: [{ title: 'Box', price: '10', quantity: 2, variantId: 3 }], isPaid: true }
+
+test('manual order: one transaction under the order-number lock, retried on an order-number clash', async () => {
+    const { createManualOrder } = require('./orderController')
+    const { writes, transactions } = stubManualOrderRows()
+    stockMoves.length = 0
+    let attempts = 0
+    Order.create = async (row, options) => {
+        attempts += 1
+        writes.push({ name: 'order', transaction: options?.transaction })
+        if (attempts === 1) throw Object.assign(new Error('duplicate'), { name: 'SequelizeUniqueConstraintError', fields: { order_number: row.orderNumber } })
+        return { id: 50, ...row, async save(options) { writes.push({ name: 'orderSave', transaction: options?.transaction }) } }
+    }
+
+    const order = await createManualOrder(manualOrder, 1)
+
+    assert.equal(order.orderNumber, '100011')
+    assert.equal(transactions(), 2, 'the clash rolls back and the whole order is written again')
+    for (const write of writes) assert.ok(write.transaction, `${write.name} runs inside the transaction`)
+    const names = writes.map((w) => w.name)
+    assert.ok(names.indexOf('lock') < names.indexOf('max'), 'the number is read under the lock')
+    assert.equal(writes[names.lastIndexOf('lock')].transaction, writes[names.lastIndexOf('max')].transaction)
+    assert.ok(stockMoves.every((move) => move.transaction), 'stock moves in the same transaction')
+})
+
+test('manual order: any other failure is not retried', async () => {
+    const { createManualOrder } = require('./orderController')
+    const { transactions } = stubManualOrderRows()
+    Order.create = async () => { throw new Error('boom') }
+    await assert.rejects(() => createManualOrder(manualOrder, 1), /boom/)
+    assert.equal(transactions(), 1)
+})
