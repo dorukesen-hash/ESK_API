@@ -270,3 +270,36 @@ test('updateOrder refuses a billing id that belongs to another order', async () 
     assert.equal(updates.billing.length, 0)
     assert.equal(updates.order.length, 0)
 })
+
+const stubDiscountCode = (counted) => {
+    const calls = { update: [], redemptions: 0 }
+    models.DiscountCode.findOne = async () => ({ id: 9, code: 'TEN', isActive: true, type: 'fixed', value: '5', maxUses: 1, timesUsed: 0 })
+    models.DiscountCode.update = async (values, options) => { calls.update.push(options); return [counted] }
+    models.DiscountCode.increment = async () => { throw new Error('the unconditional increment must not be used') }
+    DiscountCodeRedemption.create = async () => { calls.redemptions += 1 }
+    return calls
+}
+
+test('manual order: a discount code whose usage limit is reached is refused atomically', async () => {
+    const { createManualOrder } = require('./orderController')
+    stubManualOrderRows()
+    let created = 0
+    Order.create = async (row) => { created += 1; return { id: 50, ...row, async save() {} } }
+    const calls = stubDiscountCode(0) // another order took the last use in the meantime
+
+    await assert.rejects(() => createManualOrder({ ...manualOrder, discountCode: 'TEN' }, 1), (err) => err.statusCode === 400 && /usage limit/.test(err.message))
+    assert.equal(calls.update.length, 1)
+    assert.ok(calls.update[0].transaction, 'counted inside the order transaction')
+    assert.equal(calls.redemptions, 0)
+    assert.equal(created, 0)
+})
+
+test('manual order: a discount code with uses left is counted and applied', async () => {
+    const { createManualOrder } = require('./orderController')
+    stubManualOrderRows()
+    Order.create = async (row) => ({ id: 50, ...row, async save() {} })
+    const calls = stubDiscountCode(1)
+    const order = await createManualOrder({ ...manualOrder, discountCode: 'TEN' }, 1)
+    assert.equal(order.discountAmount, 5)
+    assert.equal(calls.redemptions, 1)
+})

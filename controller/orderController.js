@@ -5,7 +5,7 @@ const { createAndWhere } = require('./scopes');
 const Billing = require('../db/models/billing');
 const sendEmail = require('../utils/sendEmail');
 const AppError = require('../utils/appError');
-const { validateDiscountCode, computeDiscountAmount } = require('../utils/pricing');
+const { validateDiscountCode, computeDiscountAmount, redeemDiscountCode } = require('../utils/pricing');
 const { logOrderChange } = require('./orderAuditController');
 const { ensureCustomerForUser } = require('./customerController');
 const { calculatePalletPacking } = require('../utils/palletPacking');
@@ -1079,6 +1079,8 @@ const createManualOrder = async (data, actorUserId) => {
     if (data.discountCode) {
       appliedDiscountCode = await validateDiscountCode(data.discountCode, { subtotal: itemsTotal, user: foundUser, models });
       discountAmount = computeDiscountAmount(appliedDiscountCode, itemsTotal);
+      // Atomic limit check - validateDiscountCode's read alone lets two orders take the last use.
+      await redeemDiscountCode(appliedDiscountCode, transaction);
     }
     const totalPrice = itemsTotal - discountAmount + shippingPrice;
 
@@ -1113,7 +1115,6 @@ const createManualOrder = async (data, actorUserId) => {
     }, { transaction });
 
     if (appliedDiscountCode) {
-      await DiscountCode.increment('timesUsed', { by: 1, where: { id: appliedDiscountCode.id }, transaction });
       await DiscountCodeRedemption.create({
         discountCodeId: appliedDiscountCode.id,
         userId: foundUser?.id || null,
