@@ -212,14 +212,16 @@ router.post("/sending-options", async (req, res) => {
       // { timeout: 35000 }
     );
     if (!Array.isArray(response.data)) {
-      return res.status(500).json({ error: response.data });
+      console.error("Taibeta sending-options unexpected response:", response.data);
+      return res.status(500).json({ error: "Shipping service temporarily unavailable" });
     }
     const sortedResponse = response.data.sort((a, b) => a.priceTotal - b.priceTotal);
     const quoted = sortedResponse.slice(0, 10);
     await recordQuotes(items, recipient.PostalCode, quoted);
     res.json(quoted);
   } catch (error) {
-    res.status(500).json({ error: error?.response?.data || error.message });
+    console.error("Sending options error:", error?.response?.data || error.message);
+    res.status(500).json({ error: "Shipping service temporarily unavailable" });
   }
 
 });
@@ -380,7 +382,7 @@ router.post("/combined-shipping-options", async (req, res) => {
     res.json(body);
   } catch (error) {
     console.error("Combined shipping error:", error.response?.data || error.message);
-    res.status(500).json({ error: error?.response?.data || error.message });
+    res.status(500).json({ error: "Shipping service temporarily unavailable" });
   }
 });
 
