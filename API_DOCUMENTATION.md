@@ -284,7 +284,6 @@ Tüm endpoint'ler `/api` prefix'i altında çalışır.
 | Method | Path | Açıklama |
 |--------|------|----------|
 | GET | `/api/orders/orders/` | Header'daki `query` ile siparişleri getirir |
-| POST | `/api/orders/` | Sipariş oluştur |
 
 ---
 
@@ -294,16 +293,6 @@ Tüm endpoint'ler `/api` prefix'i altında çalışır.
 |--------|------|----------|
 | GET | `/api/orderitem/` | Tüm order item'ları listeler |
 | POST | `/api/orderitem/` | Order item ekle |
-
----
-
-## 11. Cart Router (`/api/cart`)
-
-| Method | Path | Açıklama |
-|--------|------|----------|
-| GET | `/api/cart/` | Sepeti getirir (cookie'deki `userCart` veya DB'den kullanıcıya ait sepet) |
-| PUT | `/api/cart/update` | Sepete ürün ekle/güncelle (body: `{ id, quantity }`) |
-| DELETE | `/api/cart/delete` | Sepetten ürün sil (body: `{ id }`) |
 
 ---
 
@@ -403,15 +392,6 @@ Tüm endpoint'ler `/api` prefix'i altında çalışır.
 | POST | `/api/services/shipping-options` | UPS kargo seçeneklerini hesaplar (body: `{ recipient, packageDetails }`) |
 | POST | `/api/services/sending-options` | Taibeta kargo seçeneklerini hesaplar (body: `{ recipient, packageDetails }`) |
 | POST | `/api/services/combined-shipping-options` | UPS + Taibeta birleşik kargo seçeneklerini hesaplar (body: `{ recipient, packageDetails }`) |
-
----
-
-## 22. Stripe Router (`/api/stripe`)
-
-| Method | Path | Açıklama |
-|--------|------|----------|
-| POST | `/api/stripe/create-payment-intent` | Stripe ödeme niyeti oluşturur |
-| POST | `/api/stripe/calculate-tax` | Stripe vergi hesaplaması yapar |
 
 ---
 
@@ -543,5 +523,4 @@ Tüm endpoint'ler `/api` prefix'i altında çalışır.
 | Auth | `/api/auth` | Hayır | Hayır |
 | User | `/api/user` | Evet (`authMiddleware`) | Hayır |
 | Claims | `/api/claims` | POST için evet, GET/PUT/DELETE admin | Kısmen |
-| Cart | `/api/cart` | Hayır (cookie bazlı) | Hayır |
 | Diğerleri | `/api/*` | Hayır | Hayır |
