@@ -5,6 +5,8 @@ const crypto = require("crypto");
 const isProduction = process.env.NODE_ENV === 'production';
 const { authLimiter } = require("../middleware/rateLimiters");
 const MIN_PASSWORD_LENGTH = 8;
+// Cost 10 like real hashes; compared against when the account does not exist.
+const DUMMY_PASSWORD_HASH = "$2a$10$k3IKKP9mNCzzzB665ZlziOfqCBHHb/F5w7vD1ElAn9whpKIwIOjHC";
 const { readVerificationToken, sendVerificationEmail } = require("../utils/emailVerification");
 
 const {
@@ -123,9 +125,9 @@ router.post("/login", authLimiter, async (req, res) => {
     const invalid = () => res.status(400).json({ message: "Invalid email or password" });
     if (!email || typeof password !== "string") return invalid();
     const user = await getUserByEmail(email);
-    if (!user || !user.password || user.isActive === false) return invalid();
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return invalid();
+    // Always one bcrypt compare, so the response time does not say either.
+    const isMatch = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD_HASH);
+    if (!user || !user.password || user.isActive === false || !isMatch) return invalid();
     // Only after the password matched, so this never confirms an account to a stranger.
     if (!user.emailVerifiedAt) {
       return res.status(403).json({

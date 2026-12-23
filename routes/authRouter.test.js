@@ -92,3 +92,22 @@ test('an invalid access cookie on any other route is still 401 and authenticates
     const res = await fetch(`${base}/api/user/user-details`, { headers: { Cookie: 'accessToken=not-a-jwt' } })
     assert.equal(res.status, 401)
 })
+
+test('login for an unknown email or a password-less account still runs one bcrypt compare', async () => {
+    const bcrypt = require('bcryptjs')
+    const realCompare = bcrypt.compare
+    let compares = 0
+    bcrypt.compare = async (...args) => { compares++; return realCompare(...args) }
+    try {
+        for (const found of [null, { id: 8, password: '', isActive: true }]) {
+            compares = 0
+            User.findOne = async () => found
+            const res = await post('/api/auth/login', { body: { email: 'nobody@example.com', password: 'whatever-pw' } })
+            assert.equal(res.status, 400)
+            assert.deepEqual(await res.json(), { message: 'Invalid email or password' })
+            assert.equal(compares, 1)
+        }
+    } finally {
+        bcrypt.compare = realCompare
+    }
+})
