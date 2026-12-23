@@ -51,6 +51,21 @@ async function ensureColumns() {
     }
 }
 
+// Two orders must never share a number. Duplicates already in the table are
+// reported instead of thrown: a failed sync stops the server on deploy.
+// shortcut: index skipped while duplicates exist; renumber them by hand, the next start adds it.
+async function ensureOrderNumberIndex() {
+    const [dupes] = await db.query(
+        `SELECT order_number, COUNT(*) AS count FROM "order" WHERE order_number IS NOT NULL GROUP BY order_number HAVING COUNT(*) > 1`
+    )
+    if (dupes.length > 0) {
+        console.error(`Unique index on order.order_number NOT created; duplicate order numbers: ${dupes.map((d) => `${d.order_number} (x${d.count})`).join(', ')}`)
+        return
+    }
+    await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS "order_order_number_unique" ON "order" ("order_number")`)
+}
+db.ensureOrderNumberIndex = ensureOrderNumberIndex
+
 //connection open
 function sync(force = false) {
     console.log('db sync param:force ', force)
@@ -61,6 +76,7 @@ function sync(force = false) {
         .sync({ force })
         .then(() => console.log(`Synced models to db`, name))
         .then(ensureColumns)
+        .then(ensureOrderNumberIndex)
         // Resolves to whether it worked: index.js stops the server on false,
         // while tests that merely load the models are not killed by it.
         .then(() => true)
