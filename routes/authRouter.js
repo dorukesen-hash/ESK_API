@@ -21,6 +21,7 @@ const {
   generateTokens,
   verifyToken,
 } = require("../controller/tokenController");
+const { issuedBeforeCutoff } = require("../middleware/requireAuth");
 
 //Register
 //POST /api/auth/register
@@ -189,7 +190,8 @@ router.post("/logout", async (req, res) => {
     // Revoke the stored tokens when we know who is logging out; the cookies
     // are cleared either way, so an expired session can still log out.
     if (req.user?.id) {
-      await updateUser(req.user.id, { token: null, reftoken: null });
+      // Owner's rule: logout ends the sessions on every device.
+      await updateUser(req.user.id, { token: null, reftoken: null, tokensValidAfter: new Date() });
     }
 
     // Must repeat the attributes the cookies were set with, or the browser
@@ -223,7 +225,7 @@ router.post("/refresh-token", async (req, res) => {
 
     // Verify reftoken
     const verification = await verifyToken(providedToken);
-    if (!verification)
+    if (!verification || issuedBeforeCutoff(verification, user))
       return res.status(403).json({ message: "Verification failed" });
 
     // Generate new accessToken
@@ -340,6 +342,7 @@ router.post("/reset-password/:token", authLimiter, async (req, res) => {
       // Whoever had a session before the reset loses it.
       token: null,
       reftoken: null,
+      tokensValidAfter: new Date(),
     });
 
     return res.status(200).json({ message: "Password updated successfully" });
