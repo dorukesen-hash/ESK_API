@@ -1,10 +1,7 @@
 const router = (module.exports = require('express').Router())
 const rateLimit = require('express-rate-limit')
-const { createOrder, lookupGuestOrders } = require('../controller/orderController')
-const AppError = require('../utils/appError')
+const { lookupGuestOrders } = require('../controller/orderController')
 const { quoteCart } = require('../controller/quoteController')
-const requireAuth = require('../middleware/requireAuth')
-const requireAdmin = require('../middleware/requireAdmin')
 const { cartQuoteLimiter } = require('../middleware/rateLimiters')
 
 const guestLookupLimiter = rateLimit({
@@ -35,19 +32,6 @@ router.post('/quote', cartQuoteLimiter, async (req, res, next) => {
 router.get('/lookup', guestLookupLimiter, async (req, res, next) => {
     try {
         const data = await lookupGuestOrders(req.query)
-        res.status(200).send(data)
-    } catch (error) {
-        next(error)
-    }
-})
-
-
-// Save order
-// POST /api/orders
-router.post('/', async (req, res, next) => {
-    try {
-        const { user, body } = req
-        const data = await createOrder({userInfo:user, order:body})
         res.status(200).send(data)
     } catch (error) {
         next(error)
