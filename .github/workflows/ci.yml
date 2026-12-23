@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [development, production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: esk
+          POSTGRES_PASSWORD: esk
+          POSTGRES_DB: esk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U esk -d esk_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # db/index.js connects with DATABASE_URL only and sets no SSL options, so a
+    # plain URL to the service container works without touching production config.
+    # Everything else is a harmless fake (same values as scripts/test-offline.sh).
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://esk:esk@localhost:5432/esk_test
+      DATABASE_HOST: localhost
+      DATABASE_PORT: 5432
+      DATABASE_NAME: esk_test
+      DATABASE_USER: esk
+      DATABASE_PASSWORD: esk
+      DATAAPI_DB_PASS: x
+      SMPT_HOST: 127.0.0.1
+      SMPT_PORT: 1
+      SMPT_SERVICE: fake
+      SMPT_MAIL: fake@example.invalid
+      SMPT_PASSWORD: x
+      BACKEND_URL: http://127.0.0.1:1
+      FRONTEND_URL: http://127.0.0.1:1
+      CDN_URL: http://127.0.0.1:1
+      STRIPE_SECRET_KEY: sk_test_fake
+      STRIPE_WEBHOOK_SECRET: whsec_fake
+      TAIBETA_API_KEY: fake
+      R2_ENDPOINT: http://127.0.0.1:1
+      R2_ACCESS_ID_KEY: x
+      R2_SECRET_ACCESS_KEY: x
+      R2_BUCKET: x
+      R2_TOKEN_VALUE: x
+      UPS_CLIENT_ID: x
+      UPS_CLIENT_SECRET: x
+      UPS_ACCOUNT_NUMBER: x
+      UPS_BASE_URL: http://127.0.0.1:1
+      GOOGLE_CLIENT_ID: x
+      GOOGLE_CLIENT_SECRET: x
+      GOOGLE_REDIRECT_URI: http://127.0.0.1:1
+      JWT_SECRET: fake
+      JWT_REFRESH_SECRET: fake
+      USER_TOKEN_KEY: fake
+      USER_REF_TOKEN_KEY: fake
+      ORDER_NOTIFY_EMAIL: fake@example.invalid
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      # Create the schema once (db.sync + startup column/index steps) on the
+      # empty database, so a startup failure shows up here and not mid-test.
+      - name: Sync schema
+        run: |
+          node -e "require('./db').didSync.then((ok) => process.exit(ok ? 0 : 1))"
+      # One file at a time: the database tests share one database.
+      - name: Test
+        run: node --test --test-concurrency=1

@@ -1,9 +1,9 @@
 const { Op } = require('sequelize')
 const { CatalogNode, CatalogNodeImages, Variant, Image } = require('../db/models')
 // db/index.js's module.exports IS the Sequelize instance itself (not
-// { sequelize }) - destructuring `sequelize` off it gives undefined. The
-// existing reorderProductImages/reorderSubCategoryImages/reorderVariantImages
-// functions make this same mistake (unexercised so far); don't repeat it here.
+// { sequelize }) - destructuring `sequelize` off it gives undefined; the
+// old reorder*Images functions (since removed) made that mistake.
+// Don't repeat it here.
 const sequelize = require('../db/index.js')
 const AppError = require('../utils/appError')
 const {

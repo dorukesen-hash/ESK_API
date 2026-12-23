@@ -24,10 +24,8 @@ router.post('/quote', cartQuoteLimiter, async (req, res, next) => {
     }
 })
 
-// Guest order lookup - no auth. Registered before the /orders/ admin route
-// below only to keep every /orders/* route grouped by how it's reached
-// (public, then admin-header-driven, then the plain POST) rather than any
-// functional requirement - the paths don't collide.
+// Guest order lookup - no auth. Orders are created by POST /checkout/sessions
+// (see checkoutRouter) and managed under /admin; nothing else lives here.
 // GET /api/orders/lookup?email=...&orderNumber=...
 router.get('/lookup', guestLookupLimiter, async (req, res, next) => {
     try {

@@ -1,7 +1,8 @@
 const axios = require('axios')
 const { getUpsBaseUrl } = require('./upsBaseUrl')
 
-async function getUpsToken() {
+// signal: the caller's deadline, so a hanging token request cannot stall a quote.
+async function getUpsToken(signal) {
     const auth = Buffer.from(`${process.env.UPS_CLIENT_ID}:${process.env.UPS_CLIENT_SECRET}`).toString('base64')
 
     try {
@@ -12,7 +13,8 @@ async function getUpsToken() {
                 headers: {
                     Authorization: `Basic ${auth}`,
                     'Content-Type': 'application/x-www-form-urlencoded'
-                }
+                },
+                signal
             }
         )
 
