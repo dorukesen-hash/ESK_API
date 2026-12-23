@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "nodemon index.js",
     "start": "node index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:offline": "bash scripts/test-offline.sh"
   },
   "keywords": [],
   "author": "",
