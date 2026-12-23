@@ -130,7 +130,7 @@ dbTest('manual order: two at the same time get different order numbers', async (
     const results = await Promise.allSettled([1, 2].map(() =>
         createManualOrder({ customerId: customer.id, items: [{ title: 'Box', price: '10', quantity: 1 }] }, null)))
     try {
-        for (const result of results) assert.equal(result.status, 'fulfilled', result.reason?.stack)
+        for (const result of results) assert.equal(result.status, 'fulfilled', `${result.reason?.name} ${JSON.stringify(result.reason?.fields)} ${result.reason?.parent?.detail}`)
         const [a, b] = results.map((result) => result.value)
         assert.match(a.orderNumber, /^\d+$/)
         assert.notEqual(a.orderNumber, b.orderNumber)

@@ -36,9 +36,13 @@ function generateCustomUniqueId() {
   const millis = now.getMilliseconds().toString().padStart(3, '0').slice(0, 2); // "01"
   
   // Tüm bileşenleri birleştir
-  const uniqueId = year + month + day + hours + minutes + seconds + millis;
+  // The time alone repeats for orders started in the same 10 ms (two checkouts,
+  // or manual orders waiting on the order-number lock), and the column is
+  // unique: four random digits keep those inserts from failing.
+  const uniqueId = year + month + day + hours + minutes + seconds + millis
+    + String(require('crypto').randomInt(10000)).padStart(4, '0');
   
-  return uniqueId; // Örnek çıktı: "250710144155"
+  return uniqueId; // Örnek çıktı: "25071014415501" + "4821"
 }
 
 // Server-side pallet packing for the Shipment row, using real pack_*
